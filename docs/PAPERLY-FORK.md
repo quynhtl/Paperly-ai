@@ -903,6 +903,14 @@ script into the WebAI browser that listens for `click` in the capture phase and
 turns an anchor with a `target` into an ordinary navigation of the same frame.
 Gecko is then never asked for a new window, so none of the routing matters.
 
+**Until 0.9.40 it never ran.** The script was a plain template literal, which
+cooked the regex's `\/\/` to `//`, so the rest of that line became a comment and
+the script failed to parse — logged as a `JavaScript error`, while
+`loadFrameScript` itself reported nothing. Whatever links worked before then
+were the wrapper's. The script now lives in `src/ui/frameLinkScript.ts` as a
+`String.raw` literal, and `test/ui/` parses it and runs it against a stand-in
+frame.
+
 Three details are load-bearing:
 
 - `loadFrameScript(url, /* allowDelayedLoad */ true)`. Every other frame script

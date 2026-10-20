@@ -518,7 +518,7 @@ one looks like the change did nothing.
 
 | Trigger | Handled by |
 | --- | --- |
-| Clicking an `<a target="_blank">` | `interceptFrameLinks` in `WebAIWorkspace.tsx` — a frame script, runs in the content process |
+| Clicking an `<a target="_blank">` | The frame script `src/ui/frameLinkScript.ts`, loaded by `interceptFrameLinks` in `WebAIWorkspace.tsx`; runs in the content process. Tested in `test/ui/` |
 | `window.open(url)` from the page's own script | `src/modules/webAINewWindow.ts` — wraps the window's `nsIBrowserDOMWindow` |
 
 Both end in the same place: the URL loads in the column. To send links to the

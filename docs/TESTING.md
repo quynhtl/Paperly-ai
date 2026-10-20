@@ -227,7 +227,9 @@ grep "New-window request" ~/paperly-dev.log
 
 No line at all means the click never reached `nsIBrowserDOMWindow`, so the
 in-page interceptor is the one that failed — check that the frame script loaded
-by looking for `Could not install the Web AI link interceptor`.
+by looking for `Could not install the Web AI link interceptor`, and for a
+`JavaScript error` whose script mentions `__zoteroWebAILinksHooked`: that is the
+script failing to parse, which loadFrameScript does not report as a failure.
 
 Zotero's own browsers must be unaffected: run a translator save from a web page
 and open a provider login window. Both go through the same

@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "node scripts/scaffold-build.mjs && tsc --noEmit",
-    "test": "node --test \"test/agent/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "dependencies": {
     "katex": "^0.16.47",

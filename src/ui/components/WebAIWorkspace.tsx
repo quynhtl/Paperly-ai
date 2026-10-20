@@ -20,6 +20,7 @@ import { AgentConversation } from "../agent/AgentConversation";
 import type { AgentIncomingPrompt } from "../agent/AgentConversation";
 import { type SidebarTheme } from "../theme";
 import { typography } from "../typography";
+import { FRAME_LINK_SCRIPT } from "../frameLinkScript";
 import {
   buildLookupURL,
   DEFAULT_SERVICE_ID,
@@ -3496,61 +3497,7 @@ function interceptFrameLinks(frame: Element): void {
     return;
   }
 
-  const source = `
-    (function () {
-      if (this.__zoteroWebAILinksHooked) {
-        return;
-      }
-      this.__zoteroWebAILinksHooked = true;
-      addEventListener(
-        "click",
-        function (event) {
-          try {
-            if (event.defaultPrevented || event.button !== 0) {
-              return;
-            }
-            // Let the platform shortcuts through untouched.
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-              return;
-            }
-            // composedPath crosses shadow roots, which provider UIs use.
-            var path =
-              typeof event.composedPath === "function" ? event.composedPath() : [];
-            var anchor = null;
-            for (var i = 0; i < path.length; i++) {
-              if (path[i] && path[i].localName === "a" && path[i].href) {
-                anchor = path[i];
-                break;
-              }
-            }
-            if (!anchor) {
-              return;
-            }
-            var target = String(anchor.getAttribute("target") || "").toLowerCase();
-            if (
-              !target ||
-              target === "_self" ||
-              target === "_top" ||
-              target === "_parent"
-            ) {
-              return;
-            }
-            var href = String(anchor.href || "");
-            if (!/^https?:\/\//i.test(href)) {
-              return;
-            }
-            event.preventDefault();
-            var view = anchor.ownerDocument && anchor.ownerDocument.defaultView;
-            var top = view && view.top ? view.top : content;
-            top.location.href = href;
-          } catch (error) {
-            // Never break a page over one link.
-          }
-        },
-        true,
-      );
-    }).call(this);
-  `;
+  const source = FRAME_LINK_SCRIPT;
 
   try {
     messageManager.loadFrameScript(
