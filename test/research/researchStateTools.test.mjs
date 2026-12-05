@@ -1,0 +1,447 @@
+// The research state's tools, driven against a fake store and a fake gate.
+//
+// No Zotero here: researchStateTools.ts is pure on purpose, so what is tested
+// is exactly what the Coordinator talks to -- the dispatch, the argument
+// checking the MCP layer does not do, and every answer the approval gate can
+// give.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { checkToolArguments } from "../../src/modules/agent/mcpProtocol.ts";
+import {
+  RESEARCH_STATE_TOOLS,
+  callResearchStateTool,
+  createResearchStateHost,
+} from "../../src/modules/research/mcp/researchStateTools.ts";
+
+const TOOLS_SOURCE = new URL("../../src/modules/research/mcp/researchStateTools.ts", import.meta.url);
+
+function fakeStore(overrides = {}) {
+  const calls = [];
+  const record = (name, result) => (...args) => {
+    calls.push([name, ...args]);
+    return Promise.resolve(result);
+  };
+  const store = {
+    calls,
+    createProject: record("createProject", {
+      id: "p1",
+      name: "Scaling laws",
+      question: "Do they hold?",
+      scope: { question: "Do they hold?", include: ["cs.LG"], exclude: [] },
+      budget: { tokensPerFlowK: 400, digestPapers: 40, councilIdeas: 3 },
+      createdAt: 1,
+      lastRun: {},
+    }),
+    getProject: record("getProject", {
+      id: "p1",
+      name: "Scaling laws",
+      question: "Do they hold?",
+      scope: { question: "Do they hold?", include: [], exclude: [] },
+      budget: { tokensPerFlowK: 400, digestPapers: 40, councilIdeas: 3 },
+      createdAt: 1,
+      lastRun: { "daily-digest": { at: 1700000000000, summary: "Scored 12 papers." } },
+    }),
+    listProjects: record("listProjects", []),
+    setLastRun: record("setLastRun", undefined),
+    setBudget: record("setBudget", undefined),
+    setScope: record("setScope", undefined),
+    getWatchProfile: record("getWatchProfile", null),
+    updateWatchProfile: record("updateWatchProfile", {
+      projectId: "p1",
+      keywords: ["scaling"],
+      arxivCategories: [],
+      seedPapers: [],
+      corePapers: [],
+      followedAuthors: [],
+      venues: [],
+      lastDaily: null,
+      lastWeekly: null,
+    }),
+    upsertPaper: record("upsertPaper", {
+      id: "pa1",
+      projectId: "p1",
+      source: "arxiv",
+      sourceId: "2501.00001",
+      title: "A paper",
+      authors: [],
+      venue: "arXiv",
+      year: 2025,
+      addedToLibrary: 0,
+      url: "",
+    }),
+    getPapers: record("getPapers", []),
+    markAddedToLibrary: record("markAddedToLibrary", undefined),
+    putKeynote: record("putKeynote", { id: "k1", paperId: "pa1", contributions: "", method: "", experiments: "", assumptions: "", limitations: "", pages: [] }),
+    getKeynotes: record("getKeynotes", []),
+    getClusters: record("getClusters", []),
+    putClusters: record("putClusters", undefined),
+    proposeClaim: record("proposeClaim", { id: "c1", projectId: "p1", text: "t", status: "proposed", section: "related-work" }),
+    markClaim: record("markClaim", { claim: {}, evidence: [] }),
+    getClaims: record("getClaims", []),
+    getEvidence: record("getEvidence", []),
+    writeCandidates: record("writeCandidates", []),
+    getCandidates: record("getCandidates", []),
+    recordFeedback: record("recordFeedback", undefined),
+    getNegativeIds: record("getNegativeIds", []),
+    getPositiveIds: record("getPositiveIds", []),
+    putGaps: record("putGaps", []),
+    getGaps: record("getGaps", []),
+    putIdea: record("putIdea", { id: "i1", projectId: "p1", text: "t", status: "proposed", createdAt: 1 }),
+    getIdeas: record("getIdeas", []),
+    setIdeaStatus: record("setIdeaStatus", undefined),
+    addDeadEnd: record("addDeadEnd", { id: "d1", projectId: "p1", ideaId: "i1", reason: "r", createdAt: 1 }),
+    getDeadEnds: record("getDeadEnds", []),
+    postForum: record("postForum", { id: "f1", projectId: "p1", ideaId: "i1", round: 1, role: "sceptic", body: "b", evidence: [], at: 1 }),
+    getForum: record("getForum", []),
+    setElo: record("setElo", undefined),
+    getRanking: record("getRanking", []),
+    putPlan: record("putPlan", { id: "e1", projectId: "p1", ideaId: "i1", config: {}, seed: 7, metric: {}, tracePath: "", status: "planned" }),
+    logExperiment: record("logExperiment", undefined),
+    getExperiments: record("getExperiments", []),
+    setChampion: record("setChampion", undefined),
+    recordDecision: record("recordDecision", { id: "de1", projectId: "p1", kind: "scope", payload: {}, decidedBy: "user", decidedAt: 1 }),
+    getDecisions: record("getDecisions", []),
+    putEmbedding: record("putEmbedding", undefined),
+    getEmbeddings: record("getEmbeddings", []),
+    nearest: record("nearest", []),
+    close: record("close", undefined),
+  };
+  return Object.assign(store, overrides);
+}
+
+function deps(options = {}) {
+  const asked = [];
+  return {
+    asked,
+    store: options.store || fakeStore(),
+    version: "0.9.40",
+    currentProjectId: options.currentProjectId || (() => null),
+    async requestApproval(request) {
+      asked.push(request);
+      return options.answer || { answer: "allowed" };
+    },
+  };
+}
+
+const inFlow = { turnId: "turn-1", projectId: "p1" };
+
+function call(name, args, context = inFlow, dependencies = deps()) {
+  return callResearchStateTool(name, args, context, dependencies);
+}
+
+/* ------------------------------------------------------------ the gate */
+
+test("request_approval waits for the user and reports every answer", async () => {
+  for (const [answer, expected] of [
+    ["allowed", /allowed "Add three papers"/],
+    ["denied", /declined\. Nothing was done\./],
+    ["expired", /did not answer, so nothing was done/],
+    ["queued", /Saved for the user.*Do not do it now/s],
+  ]) {
+    const dependencies = deps({ answer: { answer } });
+    const result = await call(
+      "request_approval",
+      { kind: "add_to_library", title: "Add three papers", detail: "They answer the question.", payload: { ids: ["pa1"] } },
+      inFlow,
+      dependencies,
+    );
+    assert.match(result.text, expected, answer);
+    assert.equal(result.isError, undefined, `${answer} is an answer, not a failure`);
+    assert.deepEqual(dependencies.asked, [
+      {
+        turnId: "turn-1",
+        projectId: "p1",
+        kind: "add_to_library",
+        title: "Add three papers",
+        detail: "They answer the question.",
+        payload: { ids: ["pa1"] },
+      },
+    ]);
+  }
+});
+
+test("an allowed approval hands back the payload the user may have edited", async () => {
+  const dependencies = deps({ answer: { answer: "allowed", payload: { ids: ["pa2"] } } });
+  const result = await call(
+    "request_approval",
+    { kind: "add_to_library", title: "Add three papers", detail: "…", payload: { ids: ["pa1", "pa2"] } },
+    inFlow,
+    dependencies,
+  );
+  assert.match(result.text, /\{"ids":\["pa2"\]\}/);
+});
+
+test("no_turn is the one approval answer that is an error", async () => {
+  const result = await call(
+    "request_approval",
+    { kind: "submit", title: "Submit", detail: "…" },
+    { turnId: null, projectId: "p1" },
+    deps({ answer: { answer: "no_turn" } }),
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.text, /flow has ended/);
+});
+
+test("an approval kind that is not on the list never reaches the gate", async () => {
+  const dependencies = deps();
+  const result = await call("request_approval", { kind: "delete_library", title: "t", detail: "d" }, inFlow, dependencies);
+  assert.equal(result.isError, true);
+  assert.match(result.text, /must be one of: scope, budget, add_to_library/);
+  assert.deepEqual(dependencies.asked, [], "the user is not asked about a kind Paperly does not know");
+});
+
+/* ------------------------------------------------- project resolution */
+
+test("the project comes from the argument, then the flow, then the window", async () => {
+  const fromArgument = deps();
+  await call("get_gaps", { project_id: "explicit" }, { turnId: "t", projectId: "from-context" }, fromArgument);
+  assert.deepEqual(fromArgument.store.calls, [["getGaps", "explicit"]]);
+
+  const fromContext = deps();
+  await call("get_gaps", {}, { turnId: "t", projectId: "from-context" }, fromContext);
+  assert.deepEqual(fromContext.store.calls, [["getGaps", "from-context"]]);
+
+  const fromWindow = deps({ currentProjectId: () => "from-window" });
+  await call("get_gaps", {}, { turnId: "t", projectId: null }, fromWindow);
+  assert.deepEqual(fromWindow.store.calls, [["getGaps", "from-window"]]);
+});
+
+test("with no project anywhere, the tool says what to do about it", async () => {
+  const dependencies = deps();
+  const result = await call("get_gaps", {}, { turnId: null, projectId: null }, dependencies);
+  assert.equal(result.isError, true);
+  assert.match(result.text, /No project/);
+  assert.match(result.text, /list_projects/);
+  assert.match(result.text, /create_project/);
+  assert.deepEqual(dependencies.store.calls, []);
+});
+
+/* ------------------------------------------------ argument validation */
+
+test("arrays and objects, which the MCP layer waves through, are checked here", async () => {
+  const gaps = RESEARCH_STATE_TOOLS.find((tool) => tool.name === "put_gaps");
+  assert.equal(checkToolArguments(gaps, { gaps: "a gap" }), null, "the MCP layer does not look at arrays");
+  const notAnArray = await call("put_gaps", { gaps: "a gap" });
+  assert.equal(notAnArray.isError, true);
+  assert.match(notAnArray.text, /"gaps" must be an array/);
+
+  const emptyArray = await call("put_gaps", { gaps: [] });
+  assert.match(emptyArray.text, /at least one gap/);
+
+  const badEntry = await call("put_gaps", { gaps: [{ text: "ok" }, "nope"] });
+  assert.match(badEntry.text, /"gaps\[1\]" must be an object/);
+
+  const missingField = await call("put_gaps", { gaps: [{ confidence: 0.5 }] });
+  assert.match(missingField.text, /"gaps\[0\]\.text" is required/);
+
+  const plan = RESEARCH_STATE_TOOLS.find((tool) => tool.name === "put_plan");
+  assert.equal(checkToolArguments(plan, { idea_id: "i1", config: "small", seed: 7 }), null);
+  const notAnObject = await call("put_plan", { idea_id: "i1", config: "small", seed: 7 });
+  assert.equal(notAnObject.isError, true);
+  assert.match(notAnObject.text, /"config" must be an object/);
+
+  const list = await call("update_watch_profile", { keywords: [1, 2] });
+  assert.match(list.text, /"keywords\[0\]" must be a string/);
+});
+
+test("a tool nobody has is answered, not thrown", async () => {
+  const result = await call("drop_the_database", {});
+  assert.equal(result.isError, true);
+  assert.match(result.text, /no tool called drop_the_database/);
+  assert.match(result.text, /tools\/list/);
+});
+
+test("a store that fails comes back as text, not as an exception", async () => {
+  const store = fakeStore({
+    getGaps: () => Promise.reject(new Error("database is locked")),
+  });
+  const result = await call("get_gaps", {}, inFlow, deps({ store }));
+  assert.equal(result.isError, true);
+  assert.match(result.text, /database is locked/);
+});
+
+/* ------------------------------------------------------------- writes */
+
+test("mark_claim saves the quotes and says what the draft will do with them", async () => {
+  const store = fakeStore({
+    markClaim: (claimId, status, evidence) => {
+      store.calls.push(["markClaim", claimId, status, evidence]);
+      return Promise.resolve({
+        claim: { id: claimId, projectId: "p1", text: "t", status, section: "related-work" },
+        evidence: evidence.map((entry, index) => ({
+          id: `ev${index}`,
+          claimId,
+          paperId: entry.paperId || "pa9",
+          quote: entry.quote,
+          page: entry.page,
+          locator: entry.locator,
+        })),
+      });
+    },
+  });
+  const dependencies = deps({ store });
+  const result = await call(
+    "mark_claim",
+    {
+      claim_id: "c1",
+      status: "verified",
+      evidence: [
+        { paper_id: "pa1", quote: "Loss follows a power law.", page: 4 },
+        { source: "arxiv", source_id: "2501.00002", quote: "We see the same break.", locator: "§3.2" },
+      ],
+    },
+    inFlow,
+    dependencies,
+  );
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /Claim c1 is now verified, with 2 quote\(s\)/);
+  assert.match(result.text, /pa1 p\.4: "Loss follows a power law\."/);
+  const [, claimId, status, evidence] = store.calls.find((entry) => entry[0] === "markClaim");
+  assert.equal(claimId, "c1");
+  assert.equal(status, "verified");
+  assert.deepEqual(evidence[1], {
+    paperId: undefined,
+    paperSource: "arxiv",
+    paperSourceId: "2501.00002",
+    quote: "We see the same break.",
+    page: null,
+    locator: "§3.2",
+  });
+
+  const noQuote = await call("mark_claim", { claim_id: "c1", status: "verified" }, inFlow, deps());
+  assert.match(noQuote.text, /only uses claims that carry a quote/);
+
+  const unusable = await call("mark_claim", { claim_id: "c1", status: "verified", evidence: [{ quote: "x" }] });
+  assert.match(unusable.text, /needs either paper_id, or both source and source_id/);
+});
+
+test("write_candidates takes a whole run and reports each paper's id", async () => {
+  const store = fakeStore({
+    writeCandidates: (projectId, runAt, items) => {
+      store.calls.push(["writeCandidates", projectId, runAt, items]);
+      return Promise.resolve(
+        items.map((item, index) => ({
+          id: `ca${index}`,
+          projectId,
+          paperId: `pa${index}`,
+          score: item.score,
+          relevance: item.relevance,
+          quality: item.quality,
+          signal: item.signal,
+          reason: item.reason,
+          label: item.label,
+          runAt,
+        })),
+      );
+    },
+  });
+  const items = [0, 1, 2].map((index) => ({
+    source: "arxiv",
+    source_id: `2501.0000${index}`,
+    title: `Paper ${index}`,
+    authors: ["A. Author"],
+    year: 2025,
+    score: 9 - index,
+    relevance: 0.9,
+    quality: 0.8,
+    signal: 0.7,
+    reason: "It answers the question.",
+    label: "preprint",
+  }));
+  const result = await call("write_candidates", { items, run_at: 1700000000000 }, inFlow, deps({ store }));
+  assert.match(result.text, /Wrote 3 scored paper\(s\) for project p1/);
+  assert.match(result.text, /pa0 score 9 — Paper 0/);
+  assert.match(result.text, /pa2 score 7 — Paper 2/);
+  const [, projectId, runAt, written] = store.calls.find((entry) => entry[0] === "writeCandidates");
+  assert.equal(projectId, "p1");
+  assert.equal(runAt, 1700000000000);
+  assert.equal(written.length, 3);
+  assert.deepEqual(written[0].paper, {
+    source: "arxiv",
+    sourceId: "2501.00000",
+    title: "Paper 0",
+    authors: ["A. Author"],
+    venue: "",
+    year: 2025,
+    url: "",
+  });
+
+  const badSource = await call("write_candidates", { items: [{ ...items[0], source: "google" }] });
+  assert.match(badSource.text, /"items\[0\]\.source" must be one of: arxiv, s2/);
+
+  const noScore = await call("write_candidates", { items: [{ ...items[0], score: "high" }] });
+  assert.match(noScore.text, /"items\[0\]\.score" is required and must be a number/);
+});
+
+test("a long list is cut, and says so", async () => {
+  const claims = Array.from({ length: 200 }, (unused, index) => ({
+    id: `c${index}`,
+    projectId: "p1",
+    text: `Claim number ${index} about something at length, ${"x".repeat(80)}`,
+    status: "verified",
+    section: "related-work",
+  }));
+  const result = await call("get_claims", {}, inFlow, deps({ store: fakeStore({ getClaims: () => Promise.resolve(claims) }) }));
+  assert.match(result.text, /^200 claim\(s\):/m);
+  assert.match(result.text, /more not shown/);
+  assert.ok(result.text.length <= 4000, `result was ${result.text.length} characters`);
+  assert.ok(result.text.includes("c0 ["), "the first rows are the ones kept");
+});
+
+/* ----------------------------------------------------- the tool list */
+
+test("every tool is described, shaped and dispatched", async () => {
+  assert.ok(RESEARCH_STATE_TOOLS.length >= 37);
+  const names = new Set();
+  for (const tool of RESEARCH_STATE_TOOLS) {
+    assert.match(tool.name, /^[a-z][a-z_]*$/, `${tool.name} is not a tool name`);
+    assert.ok(!names.has(tool.name), `${tool.name} is declared twice`);
+    names.add(tool.name);
+    assert.ok(tool.description && tool.description.length > 60, `${tool.name} needs a description a model can use`);
+    assert.equal(tool.inputSchema.type, "object", tool.name);
+    assert.equal(typeof tool.inputSchema.properties, "object", tool.name);
+    assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} must refuse unknown arguments`);
+    for (const required of tool.inputSchema.required || []) {
+      assert.ok(tool.inputSchema.properties[required], `${tool.name} requires ${required} but does not declare it`);
+    }
+    for (const [property, schema] of Object.entries(tool.inputSchema.properties)) {
+      assert.ok(schema.description, `${tool.name}.${property} needs a description`);
+    }
+  }
+  assert.ok(names.has("request_approval"), "the gate is a tool like any other");
+
+  // The read-only ones are marked, so a client can tell them apart.
+  for (const tool of RESEARCH_STATE_TOOLS) {
+    if (tool.name.startsWith("get_") || tool.name === "list_projects") {
+      assert.deepEqual(tool.annotations, { readOnlyHint: true, openWorldHint: false }, tool.name);
+    }
+  }
+
+  // Both ways round: the switch handles exactly what the list declares.
+  const source = readFileSync(TOOLS_SOURCE, "utf8");
+  const dispatcher = source.slice(
+    source.indexOf("async function run("),
+    source.indexOf("export async function callResearchStateTool"),
+  );
+  const handled = new Set(Array.from(dispatcher.matchAll(/case "([a-z_]+)":/g), (match) => match[1]));
+  assert.deepEqual([...handled].sort(), [...names].sort());
+
+  // And nothing in the list falls through to the unknown-tool answer.
+  for (const tool of RESEARCH_STATE_TOOLS) {
+    const result = await call(tool.name, {}, inFlow, deps());
+    assert.ok(!/no tool called/.test(result.text), `${tool.name} is not dispatched`);
+  }
+});
+
+test("the host is what the MCP layer expects", async () => {
+  const dependencies = deps();
+  const host = createResearchStateHost(inFlow, dependencies);
+  assert.deepEqual(host.serverInfo, { name: "research_state", title: "Paperly research state", version: "0.9.40" });
+  assert.match(host.instructions, /request_approval/);
+  assert.match(host.instructions, /Read before you re-derive/);
+  assert.equal(host.tools(), RESEARCH_STATE_TOOLS);
+  const result = await host.call("get_gaps", {});
+  assert.deepEqual(dependencies.store.calls, [["getGaps", "p1"]]);
+  assert.equal(result.isError, undefined);
+});
