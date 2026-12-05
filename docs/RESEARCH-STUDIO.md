@@ -276,8 +276,28 @@ behind.
 
 ## TODO
 
-- Phase 5 (experiments, writing) and phase 6 (scheduler) are not built. The
-  shapes they need are already in `types.ts` (`ExperimentRecord`,
-  `ApprovalKind.run_experiment`, `ApprovalStatus.queued`).
-- Windows: `claude.cmd` cannot be started through `Subprocess` directly, the
-  same limit Paperly Agent has. macOS and Linux first.
+Phases 0–4 are built; 5 and 6 are not. What each still needs:
+
+- **Phase 5, experiments and writing.** `experiment-planner`, `writer` and
+  `figure` are written and shipped, and `/experiment` and `/draft` are in the
+  flow list, but the flows have not been run end to end. The blocker is not
+  code: `experiment-runner` needs a shell, and a shell can only be granted on
+  the command line, in `RESEARCH_BUILTINS` — the tool list bounds the whole
+  subagent tree, so adding `Bash` there gives it to every agent in every flow.
+  **That is the user's decision, not one to take while they are not looking**,
+  and it is listed in the plugin's "Ask first" section. Until it is taken,
+  `/experiment` can plan and record but not run anything.
+- **Phase 6, the scheduler.** Nothing is built. `watch_profiles.last_daily` and
+  `last_weekly` are already written by the flows, so a scheduler has the state
+  it needs; what is missing is a timer in `researchService.ts`, a pref for the
+  hour, and the decision that an unattended run answers every gate `queued`
+  (the path is implemented and tested, never exercised on a timer).
+- **Keep/Drop → `negative_ids`.** `recordDigestFeedback` and `get_negative_ids`
+  are implemented and unit-tested, and the scout reads them, but the loop has
+  not been closed through the window: nobody has yet dropped a paper in the
+  digest and seen the next day's scout skip it.
+- **Windows.** `claude.cmd` cannot be started through `Subprocess` directly,
+  the same limit Paperly Agent has. macOS and Linux first.
+- **Never released.** The feature is on `feat/research-studio`, not merged, not
+  pushed, and not in a marketplace release. The bundled xpi in
+  `../paperly-client` is untouched.
