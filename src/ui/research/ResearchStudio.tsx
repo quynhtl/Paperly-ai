@@ -1,21 +1,31 @@
-// Research Studio's root: the project bar, the flow list, the flow runner and
-// the detail panel underneath it.
+// Research Studio's root: the project at the top, the flows down the side, the
+// running flow in the middle, and the digest under it.
 //
-// Its own window (addon/content/researchStudio.xhtml), so nothing here shares
-// a layout with the Paperly AI column or the Conversation view. Colours come in
+// Its own window (addon/content/researchStudio.xhtml), so nothing here shares a
+// layout with the Paperly AI column or the Conversation view. Colours come in
 // as --pr-* variables set from the panel theme, the way the agent chat sets
 // --pa-*; everything is scoped under .paperly-research.
 
 import React from "react";
 import { INSTALL_COMMANDS } from "../../modules/agent/cli";
 import {
+  answerResearchApproval,
+  createResearchProject,
   getResearchSnapshot,
+  recordDigestFeedback,
   refreshResearchCli,
+  runResearchFlow,
+  selectResearchProject,
+  stopResearchFlow,
   subscribeResearch,
 } from "../../modules/research/researchService";
 import type { FlowId, ResearchSnapshot } from "../../modules/research/types";
 import { FLOW_IDS } from "../../modules/research/types";
 import type { SidebarTheme } from "../theme";
+import { ApprovalQueue } from "./ApprovalGate";
+import { DigestView } from "./DigestView";
+import { FlowRunner } from "./FlowRunner";
+import { ProjectPicker } from "./ProjectPicker";
 import { researchStrings } from "./researchStrings";
 
 export interface ResearchStudioProps {
@@ -107,10 +117,12 @@ function CliBanner({ snapshot, isZh }: { snapshot: ResearchSnapshot; isZh: boole
 function FlowList({
   isZh,
   selected,
+  running,
   onSelect,
 }: {
   isZh: boolean;
   selected: FlowId;
+  running: FlowId | null;
   onSelect: (flow: FlowId) => void;
 }) {
   const strings = researchStrings(isZh);
@@ -124,7 +136,8 @@ function FlowList({
           onClick={() => onSelect(flow)}
           type="button"
         >
-          {strings.flows[flow]}
+          <span className="pr-flow-name">{strings.flows[flow]}</span>
+          {flow === running ? <span className="pr-dot pr-dot--ok" /> : null}
         </button>
       ))}
     </nav>
@@ -135,10 +148,39 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
   const snapshot = useResearch();
   const strings = researchStrings(isZh);
   const [flow, setFlow] = React.useState<FlowId>("new-project");
+  const [argument, setArgument] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
     refreshResearchCli();
   }, []);
+
+  // A flow that is running is the one worth looking at.
+  const running = snapshot.run?.status === "running" ? snapshot.run.flow : null;
+  React.useEffect(() => {
+    if (running) {
+      setFlow(running);
+    }
+  }, [running]);
+
+  const canRun =
+    Boolean(snapshot.projectId) &&
+    snapshot.cli.installed &&
+    snapshot.cli.signedIn !== false &&
+    !running;
+
+  const create = (name: string, question: string) => {
+    setBusy(true);
+    void createResearchProject(name, question).finally(() => setBusy(false));
+  };
+
+  const run = () => {
+    setBusy(true);
+    void runResearchFlow(flow, argument).finally(() => setBusy(false));
+  };
+
+  // The flow the panel is showing, or nothing when a different one last ran.
+  const shown = snapshot.run && snapshot.run.flow === flow ? snapshot.run : null;
 
   return (
     <div className="paperly-research" style={themeVariables(theme, isDark)}>
@@ -161,26 +203,49 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
 
       <div className="pr-body">
         <aside className="pr-side">
-          <div className="pr-side-label">{strings.project}</div>
-          <div className="pr-side-value">
-            {snapshot.projects.length
-              ? snapshot.projects.find((project) => project.id === snapshot.projectId)?.name ||
-                snapshot.projects[0].name
-              : strings.noProject}
-          </div>
-          <FlowList isZh={isZh} onSelect={setFlow} selected={flow} />
+          <ProjectPicker
+            busy={busy}
+            isZh={isZh}
+            onCreate={create}
+            onSelect={selectResearchProject}
+            projectId={snapshot.projectId}
+            projects={snapshot.projects}
+            watch={snapshot.watch}
+          />
+          <FlowList isZh={isZh} onSelect={setFlow} running={running} selected={flow} />
         </aside>
 
         <main className="pr-main">
           <CliBanner isZh={isZh} snapshot={snapshot} />
-          <section className="pr-run">
-            <h2 className="pr-run-title">{strings.flows[flow]}</h2>
-            <p className="pr-run-hint">{strings.flowHints[flow]}</p>
-            <div className="pr-empty">
-              <strong>{strings.emptyRunTitle}</strong>
-              <p>{strings.emptyRunBody}</p>
-            </div>
-          </section>
+
+          <ApprovalQueue
+            approvals={snapshot.queued}
+            isZh={isZh}
+            onAnswer={answerResearchApproval}
+          />
+
+          <FlowRunner
+            argument={argument}
+            canRun={canRun && !busy}
+            flow={flow}
+            isZh={isZh}
+            onAnswerApproval={answerResearchApproval}
+            onArgument={setArgument}
+            onRun={run}
+            onStop={stopResearchFlow}
+            run={shown}
+          />
+
+          {flow === "daily-digest" ||
+          flow === "weekly-citations" ||
+          flow === "conference-sweep" ? (
+            <DigestView
+              entries={snapshot.digest}
+              isZh={isZh}
+              onFeedback={recordDigestFeedback}
+              onOpen={(url) => Zotero.launchURL(url)}
+            />
+          ) : null}
         </main>
       </div>
     </div>

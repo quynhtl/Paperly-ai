@@ -14,7 +14,7 @@ import { bindReactDomGlobals } from "../utils/reactGlobals";
 import { isChineseLocale } from "../utils/locale";
 import { getSidebarTheme, isDarkTheme } from "../ui/theme";
 import { ResearchStudio } from "../ui/research/ResearchStudio";
-import { refreshResearchCli } from "./research/researchService";
+import { loadResearchState, refreshResearchCli } from "./research/researchService";
 
 const STUDIO_URL = `chrome://${config.addonRef}/content/researchStudio.xhtml`;
 const MENU_ITEM_ID = "zotero-webai-research-menuitem";
@@ -95,6 +95,7 @@ export function registerResearchStudioWindow(win: Window): void {
         }),
       );
       refreshResearchCli();
+      void loadResearchState();
     } catch (error) {
       Zotero.logError(error as Error);
     }

@@ -1,22 +1,52 @@
 // Research Studio's state: the projects, the flow that is running, the stages
-// inside it, the approvals waiting on the user, and the token budget.
+// inside it, the approvals waiting on the user, and the budget.
 //
 // The window subscribes and redraws from snapshots; everything that changes
 // goes through here. Deliberately parallel to agentService.ts and sharing no
 // mutable state with it: Paperly Agent stays a single-turn reader chat, this is
 // a long-running, project-scoped, multi-agent surface.
 
+import { version } from "../../../package.json";
 import { getPref, setPref } from "../../utils/prefs";
-import { getCliStatus } from "../agent/cli";
+import { ENGINE_LABELS, getCliStatus } from "../agent/cli";
 import type { CliStatus } from "../agent/cli";
-import { errorMessage, later, randomHex } from "../agent/util";
-import type { ProjectBudget, ResearchSnapshot } from "./types";
+import { endpointURL } from "../agent/endpoint";
+import { errorMessage, later, newUuid, randomHex } from "../agent/util";
+import { NO_TOTALS, mergeRunTotals } from "./coordinatorStream";
+import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
+import { flowCommand } from "./researchFlags";
+import { startFlow } from "./researchRunner";
+import type { RunningFlow } from "./researchRunner";
+import { materializeWorkspace } from "./workspace";
+import {
+  registerResearchEndpoints,
+  researchEndpointURLs,
+  unregisterResearchEndpoints,
+} from "./mcp/researchEndpoints";
+import { createResearchStateHost } from "./mcp/researchStateTools";
+import { openResearchStore } from "./mcp/researchStateStore";
+import { createScholarSearchHost } from "./mcp/scholarSearchTools";
+import type { ScholarDependencies } from "./mcp/scholarSearchTools";
+import type { ResearchStateStore } from "./mcp/storeApi";
+import type {
+  ApprovalKind,
+  ApprovalRequest,
+  DigestEntry,
+  FlowId,
+  FlowRun,
+  ProjectBudget,
+  ProjectRecord,
+  ResearchSnapshot,
+  StageRun,
+  WatchProfile,
+} from "./types";
+import { FLOW_IDS } from "./types";
 
 /* -------------------------------------------------------------- settings */
 
 export interface ResearchSettings {
   enabled: boolean;
-  /** Semantic Scholar API key; the shared pool is rate-limited to the point of uselessness. */
+  /** Semantic Scholar API key: the shared pool is throttled to uselessness. */
   s2ApiKey: string;
   budget: ProjectBudget;
 }
@@ -26,6 +56,11 @@ export const DEFAULT_BUDGET: ProjectBudget = {
   digestPapers: 40,
   councilIdeas: 3,
 };
+
+/** A flow that has said nothing for this long is reported as stalled. */
+const STALL_MS = 4 * 60_000;
+/** An approval nobody answers is declined rather than left blocking for ever. */
+const APPROVAL_TIMEOUT_MS = 9 * 60_000;
 
 function stringPref(name: string, fallback: string): string {
   const value = getPref(name);
@@ -62,8 +97,8 @@ export function setResearchSettings(patch: Partial<ResearchSettings>): void {
 
 /**
  * The research endpoints' own secret, separate from `agent.token`: the two
- * surfaces hand their token to different child processes with different tool
- * lists, and one leaking must not open the other.
+ * surfaces hand their token to child processes with different tool lists, and
+ * one leaking must not open the other.
  */
 export function researchToken(): string {
   let token = stringPref("agent.research.token", "");
@@ -87,7 +122,7 @@ export function subscribeResearch(listener: () => void): () => void {
 }
 
 /** Stage updates arrive in bursts; the window redraws at most ~25 times a second. */
-export function notify(immediate = false): void {
+function notify(immediate = false): void {
   const run = () => {
     notifyPending = null;
     for (const listener of [...listeners]) {
@@ -108,16 +143,111 @@ export function notify(immediate = false): void {
   }
 }
 
-/* ------------------------------------------------------------ cli status */
+/* ----------------------------------------------------------------- state */
+
+let store: ResearchStateStore | null = null;
+let storeOpening: Promise<ResearchStateStore> | null = null;
+let projects: ProjectRecord[] = [];
+let watch: WatchProfile | null = null;
+let digest: DigestEntry[] = [];
+let problem: string | null = null;
 
 let cliChecking = false;
 let cliStatus: CliStatus | null = null;
-let problem: string | null = null;
+
+interface ActiveFlow {
+  run: FlowRun;
+  process: RunningFlow | null;
+  stopRequested: boolean;
+  /** Settles the MCP tool call that is waiting, by approval id. */
+  approvals: Map<string, (answer: ApprovalRequest["status"] | "no_turn") => void>;
+  lastEventAt: number;
+  /** Summed across the flow's turns, not taken from the last one. */
+  totals: RunTotals;
+  /** The CLI session for this project, so the next flow can resume it. */
+  sessionId?: string;
+}
+
+let active: ActiveFlow | null = null;
+/** The project's CLI session, kept between flows. */
+const sessions = new Map<string, string>();
+/** What an unattended run wanted and could not ask for. */
+let queued: ApprovalRequest[] = [];
 
 export function setResearchProblem(text: string | null): void {
   problem = text;
   notify(true);
 }
+
+async function getStore(): Promise<ResearchStateStore> {
+  if (store) {
+    return store;
+  }
+  if (!storeOpening) {
+    storeOpening = openResearchStore().then((opened) => {
+      store = opened;
+      storeOpening = null;
+      return opened;
+    });
+    storeOpening.catch(() => {
+      storeOpening = null;
+    });
+  }
+  return storeOpening;
+}
+
+function currentProjectId(): string | null {
+  const stored = stringPref("agent.research.projectId", "");
+  if (stored && projects.some((project) => project.id === stored)) {
+    return stored;
+  }
+  return projects[0]?.id ?? null;
+}
+
+/** Reads the projects, the chosen project's watch profile and its digest. */
+export async function loadResearchState(): Promise<void> {
+  try {
+    const opened = await getStore();
+    projects = await opened.listProjects();
+    const projectId = currentProjectId();
+    if (projectId) {
+      watch = await opened.getWatchProfile(projectId);
+      digest = await buildDigest(opened, projectId);
+    } else {
+      watch = null;
+      digest = [];
+    }
+    problem = null;
+  } catch (error) {
+    problem = `The research state could not be opened: ${errorMessage(error)}`;
+  }
+  notify(true);
+}
+
+/** The latest run's candidates, each with its paper and the user's verdict. */
+async function buildDigest(opened: ResearchStateStore, projectId: string): Promise<DigestEntry[]> {
+  const candidates = await opened.getCandidates(projectId);
+  if (!candidates.length) {
+    return [];
+  }
+  const newest = Math.max(...candidates.map((candidate) => candidate.runAt));
+  const papers = new Map((await opened.getPapers(projectId)).map((paper) => [paper.id, paper]));
+  const dropped = new Set(await opened.getNegativeIds(projectId));
+  const kept = new Set(await opened.getPositiveIds(projectId));
+  return candidates
+    .filter((candidate) => candidate.runAt === newest)
+    .sort((a, b) => b.score - a.score)
+    .flatMap((candidate) => {
+      const paper = papers.get(candidate.paperId);
+      if (!paper) {
+        return [];
+      }
+      const verdict = kept.has(paper.sourceId) ? true : dropped.has(paper.sourceId) ? false : null;
+      return [{ candidate, paper, kept: verdict }];
+    });
+}
+
+/* ------------------------------------------------------------ cli status */
 
 /** Asks the CLI whether it is there and signed in; cached by agent/cli.ts. */
 export function refreshResearchCli(force = false): void {
@@ -151,17 +281,405 @@ function cliSnapshot(): ResearchSnapshot["cli"] {
   };
 }
 
+/* -------------------------------------------------------------- projects */
+
+export async function createResearchProject(name: string, question: string): Promise<void> {
+  try {
+    const opened = await getStore();
+    const project = await opened.createProject({
+      name,
+      question,
+      budget: getResearchSettings().budget,
+    });
+    setPref("agent.research.projectId", project.id);
+    await loadResearchState();
+  } catch (error) {
+    setResearchProblem(`The project could not be created: ${errorMessage(error)}`);
+  }
+}
+
+export function selectResearchProject(projectId: string): void {
+  setPref("agent.research.projectId", projectId);
+  void loadResearchState();
+}
+
+/* ------------------------------------------------------------- approvals */
+
+function approvalCard(request: {
+  turnId: string;
+  projectId: string;
+  kind: ApprovalKind;
+  title: string;
+  detail: string;
+  payload: Record<string, unknown>;
+}): ApprovalRequest {
+  return {
+    id: randomHex(8),
+    projectId: request.projectId,
+    turnId: request.turnId,
+    kind: request.kind,
+    title: request.title,
+    detail: request.detail,
+    payload: request.payload,
+    status: "pending",
+    askedAt: Date.now(),
+  };
+}
+
+/**
+ * The gate, from the MCP tool's side. Resolves only once the user has answered
+ * in the window -- or after APPROVAL_TIMEOUT_MS, which counts as no answer.
+ */
+function requestApproval(request: {
+  turnId: string;
+  projectId: string;
+  kind: ApprovalKind;
+  title: string;
+  detail: string;
+  payload: Record<string, unknown>;
+}): Promise<{ answer: ApprovalRequest["status"] | "no_turn"; payload?: Record<string, unknown> }> {
+  const flow = active;
+  if (!flow || flow.run.id !== request.turnId || flow.stopRequested) {
+    // An unattended run has nobody to ask: keep what it wanted so the studio
+    // can ask on the user's next visit, and tell it not to act now.
+    if (!flow) {
+      const card = approvalCard(request);
+      card.status = "queued";
+      card.turnId = null;
+      queued = [...queued, card];
+      notify(true);
+      return Promise.resolve({ answer: "queued" });
+    }
+    return Promise.resolve({ answer: "no_turn" });
+  }
+  const card = approvalCard(request);
+  flow.run.approvals = [...flow.run.approvals, card];
+  notify(true);
+  return new Promise((resolve) => {
+    const settle = (answer: ApprovalRequest["status"] | "no_turn") => {
+      cancel();
+      flow.approvals.delete(card.id);
+      card.status = answer === "no_turn" ? "expired" : answer;
+      notify(true);
+      resolve({ answer, payload: card.answer });
+    };
+    const cancel = later(() => settle("expired"), APPROVAL_TIMEOUT_MS);
+    flow.approvals.set(card.id, settle);
+  });
+}
+
+export function answerResearchApproval(
+  approvalId: string,
+  allow: boolean,
+  payload?: Record<string, unknown>,
+): void {
+  const flow = active;
+  const settle = flow?.approvals.get(approvalId);
+  if (settle) {
+    const card = flow!.run.approvals.find((approval) => approval.id === approvalId);
+    if (card && payload) {
+      card.answer = payload;
+    }
+    settle(allow ? "allowed" : "denied");
+    return;
+  }
+  // A queued card: there is no tool call to answer, so the answer is recorded
+  // and the user is not asked again.
+  const card = queued.find((approval) => approval.id === approvalId);
+  if (!card) {
+    return;
+  }
+  card.status = allow ? "allowed" : "denied";
+  queued = queued.filter((approval) => approval.id !== approvalId);
+  if (store && allow) {
+    void store
+      .recordDecision(card.projectId, card.kind, card.payload, "user")
+      .catch((error) => Zotero.logError(error as Error));
+  }
+  notify(true);
+}
+
+/* ------------------------------------------------------------- the flows */
+
+function emptyRun(projectId: string, flow: FlowId, argument: string): FlowRun {
+  return {
+    id: randomHex(16),
+    projectId,
+    flow,
+    argument,
+    status: "running",
+    startedAt: Date.now(),
+    text: "",
+    stages: [],
+    tools: [],
+    approvals: [],
+    notices: [],
+  };
+}
+
+function stageOf(run: FlowRun, id: string): StageRun | undefined {
+  return run.stages.find((stage) => stage.id === id);
+}
+
+function applyEvent(flow: ActiveFlow, event: CoordinatorEvent): void {
+  const run = flow.run;
+  flow.lastEventAt = Date.now();
+  switch (event.type) {
+    case "session":
+      run.sessionId = event.sessionId;
+      flow.sessionId = event.sessionId;
+      sessions.set(run.projectId, event.sessionId);
+      break;
+    case "text":
+      run.text += event.newBlock && run.text ? `\n\n${event.delta}` : event.delta;
+      break;
+    case "thinking":
+      // The Coordinator's reasoning is not what the studio is for; the stages
+      // and the state it writes are.
+      break;
+    case "tool_started": {
+      const existing = run.tools.find((tool) => tool.id === event.id);
+      if (existing) {
+        existing.input = event.input ?? existing.input;
+      } else {
+        run.tools = [
+          ...run.tools,
+          { id: event.id, name: event.name, input: event.input, status: "running" },
+        ];
+      }
+      break;
+    }
+    case "tool_done": {
+      const tool = run.tools.find((entry) => entry.id === event.id);
+      if (tool) {
+        tool.status = event.ok ? "ok" : "error";
+        tool.output = event.output;
+      }
+      break;
+    }
+    case "stage_started":
+      if (!stageOf(run, event.id)) {
+        run.stages = [
+          ...run.stages,
+          {
+            id: event.id,
+            toolUseId: event.toolUseId,
+            agent: event.agent,
+            description: event.description,
+            status: "running",
+            startedAt: Date.now(),
+          },
+        ];
+      }
+      break;
+    case "stage_status": {
+      const stage = stageOf(run, event.id);
+      if (stage) {
+        stage.status = event.status;
+        if (event.status !== "running") {
+          stage.endedAt = event.endedAt ?? Date.now();
+        }
+      }
+      break;
+    }
+    case "stage_done": {
+      const stage = stageOf(run, event.id);
+      if (stage) {
+        stage.status = event.status;
+        stage.endedAt = stage.endedAt ?? Date.now();
+        stage.summary = event.summary ?? stage.summary;
+        stage.tokens = event.tokens ?? stage.tokens;
+        stage.toolCalls = event.toolCalls ?? stage.toolCalls;
+      }
+      break;
+    }
+    case "stage_note":
+    case "stage_tool":
+      // Kept out of the snapshot on purpose: a subagent's own narration is
+      // several times the volume of the stage summary and says less.
+      break;
+    case "retry":
+      run.notices = [...run.notices, `Retrying (attempt ${event.attempt}).`];
+      break;
+    case "rate_limit":
+      run.notices = [...run.notices, `Claude Code reports its rate limit is ${event.status}.`];
+      break;
+    case "error":
+      run.error = { kind: event.kind, message: event.message };
+      break;
+    case "done":
+      // Not the flow's last word: a backgrounded subagent finishing wakes the
+      // session for another turn, and each turn prints its own `result`.
+      flow.totals = mergeRunTotals(flow.totals, event);
+      run.tokens = { input: flow.totals.input, output: flow.totals.output };
+      run.costUsd = flow.totals.costUsd;
+      if (!event.ok && !run.error) {
+        run.error = { kind: event.errorKind || "api", message: event.message || "The flow stopped with an error." };
+      }
+      break;
+    default:
+      break;
+  }
+  notify();
+}
+
+/** Declines every card still waiting when a flow ends, rather than hanging. */
+function closeApprovals(flow: ActiveFlow): void {
+  for (const settle of [...flow.approvals.values()]) {
+    settle("no_turn");
+  }
+  flow.approvals.clear();
+}
+
+export function isFlowRunning(): boolean {
+  return Boolean(active && active.run.status === "running");
+}
+
+export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void> {
+  if (!FLOW_IDS.includes(flow) || isFlowRunning()) {
+    return;
+  }
+  const projectId = currentProjectId();
+  if (!projectId) {
+    setResearchProblem("Make a project first: a flow is always about one question.");
+    return;
+  }
+  const status = await getCliStatus("claude");
+  if (!status.path) {
+    setResearchProblem(`${ENGINE_LABELS.claude} is not installed on this computer.`);
+    return;
+  }
+  const paperlyUrl = endpointURL();
+  const urls = researchEndpointURLs();
+  if (!paperlyUrl || !urls) {
+    setResearchProblem(
+      "Paperly's local server is off, so the coordinator has no tools. Turn it on in Settings → Advanced.",
+    );
+    return;
+  }
+
+  const run = emptyRun(projectId, flow, argument);
+  const current: ActiveFlow = {
+    run,
+    process: null,
+    stopRequested: false,
+    approvals: new Map(),
+    lastEventAt: Date.now(),
+    totals: NO_TOTALS,
+  };
+  active = current;
+  problem = null;
+  notify(true);
+
+  try {
+    const workspace = await materializeWorkspace(projectId);
+    const resume = sessions.get(projectId);
+    current.process = await startFlow({
+      cliPath: status.path,
+      workspace: workspace.path,
+      projectId,
+      command: flowCommand(flow, argument),
+      turnId: run.id,
+      ...(resume ? { sessionId: resume } : { newSessionId: newUuid() }),
+      mcp: {
+        paperlyUrl,
+        paperlyToken: stringPref("agent.token", ""),
+        stateUrl: urls.state,
+        scholarUrl: urls.scholar,
+        researchToken: researchToken(),
+      },
+      onEvent: (event) => applyEvent(current, event),
+    });
+
+    const stall = later(() => {
+      if (active === current && Date.now() - current.lastEventAt > STALL_MS) {
+        run.notices = [
+          ...run.notices,
+          "Nothing has happened for a few minutes. Stop the flow if it looks stuck.",
+        ];
+        notify(true);
+      }
+    }, STALL_MS);
+
+    const outcome = await current.process.outcome;
+    stall();
+    run.endedAt = Date.now();
+    run.status = outcome.stopped
+      ? "stopped"
+      : run.error || outcome.aborted || (!outcome.finished && outcome.exitCode !== 0)
+        ? "error"
+        : "done";
+    if (run.status === "error" && !run.error) {
+      run.error = {
+        kind: "cli",
+        message:
+          outcome.stderr.slice(0, 500) ||
+          `Claude Code stopped without finishing (exit ${String(outcome.exitCode)}).`,
+      };
+    }
+    // A session that was lost is not worth resuming into the next flow.
+    if (run.error?.kind === "session_lost") {
+      sessions.delete(projectId);
+    }
+  } catch (error) {
+    run.status = "error";
+    run.endedAt = Date.now();
+    run.error = { kind: "cli", message: errorMessage(error) };
+  } finally {
+    closeApprovals(current);
+    notify(true);
+    // What the flow wrote is what the window should now show.
+    await loadResearchState();
+  }
+}
+
+export function stopResearchFlow(): void {
+  const flow = active;
+  if (!flow || flow.run.status !== "running") {
+    return;
+  }
+  flow.stopRequested = true;
+  closeApprovals(flow);
+  flow.process?.stop();
+  notify(true);
+}
+
+/* --------------------------------------------------------------- digest */
+
+/**
+ * Keep or drop, from the digest. A drop is written straight into the state --
+ * it is the state's own data and reaches nothing outside it -- and becomes a
+ * negative example for the next recommendation. A keep is also recorded, but
+ * adding the paper to the user's library is a separate, approved step.
+ */
+export async function recordDigestFeedback(paperId: string, kept: boolean): Promise<void> {
+  const projectId = currentProjectId();
+  if (!projectId) {
+    return;
+  }
+  try {
+    const opened = await getStore();
+    await opened.recordFeedback(projectId, paperId, kept);
+    digest = digest.map((entry) =>
+      entry.paper.id === paperId ? { ...entry, kept } : entry,
+    );
+    notify(true);
+  } catch (error) {
+    setResearchProblem(`That could not be saved: ${errorMessage(error)}`);
+  }
+}
+
 /* -------------------------------------------------------------- snapshot */
 
 export function getResearchSnapshot(): ResearchSnapshot {
   return {
-    ready: true,
-    projects: [],
-    projectId: null,
-    watch: null,
-    run: null,
-    digest: [],
-    queued: [],
+    ready: Boolean(store),
+    projects,
+    projectId: currentProjectId(),
+    watch,
+    run: active?.run ?? null,
+    digest,
+    queued,
     cli: cliSnapshot(),
     problem,
   };
@@ -172,20 +690,108 @@ export function getResearchSnapshot(): ResearchSnapshot {
 let started = false;
 
 /**
- * Called from onStartup. Inert until the window is opened: it registers the
- * two research endpoints on Paperly's local server (they answer only requests
- * carrying this surface's own token) and nothing else.
+ * Called from onStartup. Puts the two research endpoints on Paperly's local
+ * server; they answer only requests carrying this surface's own token, and
+ * nothing behind them runs until a flow does. The store is opened lazily, so a
+ * user who never opens the studio never gets a second database file.
  */
 export function initResearch(): void {
-  if (started) {
+  if (started || !getResearchSettings().enabled) {
     return;
   }
   started = true;
+  registerResearchEndpoints({
+    state: (context) =>
+      createResearchStateHost(context, {
+        store: lazyStore(),
+        version,
+        requestApproval,
+        currentProjectId,
+      }),
+    // The scholar tools take every id and keyword explicitly, so they need no
+    // flow or project context: one set of dependencies serves every call, and
+    // sharing it is what makes the arXiv throttle hold across a whole flow.
+    scholar: () => createScholarSearchHost(scholarDependencies()),
+    token: researchToken,
+  });
+}
+
+let scholarDeps: ScholarDependencies | null = null;
+
+function scholarDependencies(): ScholarDependencies {
+  if (!scholarDeps) {
+    scholarDeps = {
+      fetchText,
+      s2ApiKey: () => getResearchSettings().s2ApiKey,
+      now: () => Date.now(),
+      sleep: (ms: number) => new Promise<void>((resolve) => later(resolve, ms)),
+      version,
+    };
+  }
+  return scholarDeps;
+}
+
+/**
+ * The store, for a tool call that arrived before the window opened it. Every
+ * method opens it on demand and then delegates, so an endpoint is live from
+ * startup without a database being created for a user who never runs a flow.
+ */
+function lazyStore(): ResearchStateStore {
+  const target = {} as ResearchStateStore;
+  return new Proxy(target, {
+    get(_unused, property: string) {
+      return (...args: unknown[]) =>
+        getStore().then((opened) =>
+          (opened[property as keyof ResearchStateStore] as (...rest: unknown[]) => unknown).apply(
+            opened,
+            args,
+          ),
+        );
+    },
+  });
+}
+
+/** One HTTP GET, for the scholar tools. Zotero's own stack, not fetch(). */
+async function fetchText(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; text: string }> {
+  try {
+    const response = await Zotero.HTTP.request("GET", url, {
+      headers,
+      timeout: 30000,
+      successCodes: false,
+      responseType: "text",
+    });
+    return { status: response.status, text: response.responseText || "" };
+  } catch (error) {
+    // A refused connection or a timeout: 0 says "no answer at all", which the
+    // tools report rather than throwing into the JSON-RPC layer.
+    return { status: 0, text: errorMessage(error) };
+  }
 }
 
 export async function shutdownResearch(): Promise<void> {
-  started = false;
+  stopResearchFlow();
+  if (active) {
+    closeApprovals(active);
+  }
+  active = null;
+  unregisterResearchEndpoints();
   listeners.clear();
+  try {
+    await store?.close();
+  } catch (error) {
+    Zotero.logError(error as Error);
+  }
+  store = null;
+  storeOpening = null;
+  projects = [];
+  watch = null;
+  digest = [];
+  queued = [];
+  scholarDeps = null;
   cliStatus = null;
   problem = null;
+  started = false;
 }

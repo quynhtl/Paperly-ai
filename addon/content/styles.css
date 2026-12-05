@@ -2023,3 +2023,365 @@
   margin: 6px 0 0;
   max-width: 62ch;
 }
+
+/* Research Studio, continued: the project picker, the flow runner, the gate
+   cards and the digest. */
+.paperly-research .pr-section-title {
+  margin: 0 0 6px;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.paperly-research .pr-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--pr-border);
+}
+.paperly-research .pr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.paperly-research .pr-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--pr-input-border);
+  border-radius: 8px;
+  background: var(--pr-input-bg);
+  color: var(--pr-text);
+  font: inherit;
+}
+.paperly-research .pr-input:focus-visible {
+  border-color: var(--pr-accent);
+  outline: none;
+}
+.paperly-research .pr-input--area {
+  resize: vertical;
+  min-height: 52px;
+}
+.paperly-research .pr-picker-actions {
+  display: flex;
+  gap: 6px;
+}
+.paperly-research .pr-picker-question {
+  margin: 0;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.paperly-research .pr-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--pr-border);
+  border-radius: 999px;
+  font-size: 11px;
+}
+.paperly-research .pr-chip--quiet {
+  color: var(--pr-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.paperly-research .pr-flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.paperly-research .pr-flow-name {
+  flex: 1 1 auto;
+}
+
+.paperly-research .pr-run-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.paperly-research .pr-run-head-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.paperly-research .pr-run-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--pr-border);
+  color: var(--pr-muted);
+}
+.paperly-research .pr-argument {
+  width: 100%;
+  max-width: 420px;
+  padding: 6px 9px;
+  border: 1px solid var(--pr-input-border);
+  border-radius: 8px;
+  background: var(--pr-input-bg);
+  color: var(--pr-text);
+  font: inherit;
+}
+
+.paperly-research .pr-stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.paperly-research .pr-stage {
+  padding: 8px 11px;
+  border: 1px solid var(--pr-border);
+  border-left: 3px solid var(--pr-border);
+  border-radius: 9px;
+}
+.paperly-research .pr-stage--running {
+  border-left-color: var(--pr-accent);
+}
+.paperly-research .pr-stage--done {
+  border-left-color: var(--pr-ok);
+}
+.paperly-research .pr-stage--failed {
+  border-left-color: var(--pr-bad);
+}
+.paperly-research .pr-stage-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.paperly-research .pr-stage-agent {
+  font-weight: 650;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.paperly-research .pr-stage-state {
+  color: var(--pr-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.paperly-research .pr-stage-time {
+  margin-left: auto;
+  color: var(--pr-muted);
+  font-variant-numeric: tabular-nums;
+}
+.paperly-research .pr-stage-what {
+  margin-top: 2px;
+}
+.paperly-research .pr-stage-summary {
+  margin-top: 4px;
+  color: var(--pr-muted);
+  max-width: 80ch;
+}
+.paperly-research .pr-stage-meta {
+  margin-top: 3px;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.paperly-research .pr-notices {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--pr-warn-text);
+}
+
+.paperly-research .pr-gate {
+  padding: 11px 13px;
+  margin-bottom: 8px;
+  border: 1px solid var(--pr-border);
+  border-radius: 11px;
+  background: var(--pr-panel);
+}
+/* Coral, the colour Paperly already uses for "this needs you". */
+.paperly-research .pr-gate--pending {
+  border-color: #ff8c78;
+  box-shadow: inset 3px 0 0 #ff8c78;
+}
+.paperly-research .pr-gate-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.paperly-research .pr-gate-kind {
+  color: var(--pr-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.paperly-research .pr-gate-status {
+  margin-left: auto;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+.paperly-research .pr-gate-title {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.paperly-research .pr-gate-detail {
+  margin-top: 6px;
+  max-width: 80ch;
+}
+.paperly-research .pr-gate-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.paperly-research .pr-digest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.paperly-research .pr-paper {
+  padding: 10px 12px;
+  border: 1px solid var(--pr-border);
+  border-radius: 11px;
+}
+.paperly-research .pr-paper--dropped {
+  opacity: 0.55;
+}
+.paperly-research .pr-paper-head {
+  display: flex;
+  gap: 10px;
+}
+.paperly-research .pr-paper-score {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 2px 0;
+  border-radius: 7px;
+  background: var(--pr-accent-soft);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.paperly-research .pr-paper-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.paperly-research .pr-paper-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.paperly-research .pr-paper-meta,
+.paperly-research .pr-paper-why {
+  margin: 3px 0 0;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-paper-bars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 7px;
+}
+.paperly-research .pr-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 150px;
+}
+.paperly-research .pr-bar-label {
+  flex: 0 0 auto;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+.paperly-research .pr-bar-track {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--pr-hover);
+  overflow: hidden;
+}
+.paperly-research .pr-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--pr-accent);
+}
+.paperly-research .pr-bar-value {
+  flex: 0 0 auto;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.paperly-research .pr-paper-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+}
+.paperly-research .pr-paper-verdict {
+  color: var(--pr-muted);
+}
+.paperly-research .pr-link {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pr-accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* The agent chat's markdown renderer is reused as it is, but its stylesheet
+   lives under .paperly-agent; these are the few rules its output needs here. */
+.paperly-research .paperly-agent-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.paperly-research .paperly-agent-markdown p,
+.paperly-research .paperly-agent-markdown ul,
+.paperly-research .paperly-agent-markdown ol {
+  margin: 0;
+}
+.paperly-research .paperly-agent-markdown ul,
+.paperly-research .paperly-agent-markdown ol {
+  padding-left: 20px;
+}
+.paperly-research .paperly-agent-markdown h3,
+.paperly-research .paperly-agent-markdown h4,
+.paperly-research .paperly-agent-markdown h5 {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.paperly-research .paperly-agent-markdown code {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--pr-code-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.paperly-research .paperly-agent-markdown pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--pr-code-bg);
+  overflow-x: auto;
+}
+.paperly-research .paperly-agent-markdown table {
+  border-collapse: collapse;
+}
+.paperly-research .paperly-agent-markdown th,
+.paperly-research .paperly-agent-markdown td {
+  padding: 3px 8px;
+  border: 1px solid var(--pr-border);
+  text-align: left;
+}
+.paperly-research .paperly-agent-markdown blockquote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--pr-border);
+  color: var(--pr-muted);
+}

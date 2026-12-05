@@ -108,6 +108,47 @@ workspace, with exactly the research runner's flags
    lines carrying `parent_tool_use_id`, `agent_id`, `subagent_type` and
    `task_description`. That is what `coordinatorStream.ts` reads.
 
+## What the end-to-end harness found
+
+The spike answered "does the architecture work". A second harness, built after
+the code existed, answered "does *this* code work" by running the real tool
+layer and the real flags outside the app: the two MCP hosts behind a throwaway
+HTTP server with the real token check, a real workspace materialized from
+`addon/research-workspace/`, the real `claude` binary with
+`researchArguments()`, the real stream mappers, and an auto-answered approval
+gate standing in for the window. The research state was an in-memory
+`ResearchStateStore`. It found two defects that no unit test could have:
+
+1. **The MCP config key is the tool name.** Keys spelled `research-state` and
+   `scholar-search` made Claude Code expose `mcp__research-state__get_project`,
+   which matches neither the `mcp__research_state__*` pattern in
+   `--allowedTools` nor the tool names in any agent file. The `init` check did
+   its job and aborted the flow as unsafe, with 43 tools it had not been given
+   — i.e. the feature would simply never have run in the app. The keys are now
+   `research_state` and `scholar_search`, exported from `researchFlags.ts`, and
+   a test asserts every key matches `/^[a-z][a-z0-9_]*$/`.
+2. **One flow is several turns, so token totals must be summed.** Each
+   backgrounded subagent that finishes wakes the session for another turn, so a
+   flow emits several `init` and `result` lines (`result_index` 0, 1, 2 …, with
+   `origin.kind: "task-notification"` on the later ones). `applyEvent` was
+   overwriting `run.tokens` on each `done`, so a flow that used
+   37699 + 19676 + 20114 in / 237 + 10 + 10 out reported 20114 / 10 — the last
+   turn only. `mergeRunTotals()` now sums the token counts and takes the
+   **maximum** cost, because `total_cost_usd` is already cumulative.
+
+What it verified, with exit code 0 each time:
+
+- **`/new-project`** — project created, librarian plus two readers in parallel,
+  keynotes written, watch profile set, the scope gate blocked for 1501 ms and
+  then allowed, the decision recorded, `set_last_run` called.
+- **`/daily-digest`** — one scout stage, 13 tool calls through the real arXiv
+  throttle, three scored candidates written (0.18 / 0.15 / 0.11, each with a
+  reason), `set_last_run` with the window summary, no gate needed. The
+  Coordinator's report named the thin result and the probable cause (the seeded
+  core paper ID returns unrelated recommendations, and Semantic Scholar refused
+  a lookup with HTTP 429 for want of a key) rather than presenting three weak
+  rows as a find.
+
 ## Safety
 
 Same philosophy as Paperly Agent, with a real gate instead of silent refusal:
@@ -163,11 +204,17 @@ Decided without asking, as the task asked; each is cheap to change.
    must not open the other.
 6. **The menu entry is plain text, not Fluent.** `View > Paperly Research
    Studio`, the way `webAIColumn.ts` and `floatingBot.ts` label theirs.
-7. **`scripts/scaffold-build.mjs` needed no change.** `zotero-plugin.config.ts`
-   already copies `addon/**/*.*` into the bundle, so `addon/research-workspace/`
-   ships as it is; the KaTeX step in that script exists only because KaTeX is
-   copied out of `node_modules` first. Verified: `researchStudio.xhtml` appears
-   in `.scaffold/build/addon/content/`.
+7. **The coordinator templates are listed at build time.** A plugin cannot
+   list a directory inside its own `.xpi`, so `materializeWorkspace()` cannot
+   discover the 25 template files it has to copy out.
+   `scripts/scaffold-build.mjs` therefore walks `addon/research-workspace/` and
+   writes a `MANIFEST` of relative paths next to them (git-ignored, generated;
+   the build fails if it comes out empty), and the copy reads that. This
+   follows the KaTeX step already in that script, which exists for the same
+   reason.
+8. **The workspace carries no `.mcp.json` and no `.claude/settings.json`.**
+   Servers arrive through `--mcp-config` so the file holding the tokens can be
+   0600 and short-lived, and hooks are never written at all.
 
 ## How to test it by hand
 
