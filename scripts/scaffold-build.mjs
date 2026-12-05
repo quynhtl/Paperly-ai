@@ -1,5 +1,5 @@
-import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Build, Config } from "zotero-plugin-scaffold";
 
@@ -16,6 +16,35 @@ for (const font of readdirSync(join(katexDist, "fonts"))) {
   if (font.endsWith(".woff2")) {
     cpSync(join(katexDist, "fonts", font), join(katexOut, "fonts", font));
   }
+}
+
+// The Coordinator's workspace templates (addon/research-workspace: CLAUDE.md,
+// agents, commands, skills) ship as they are -- the scaffold already copies
+// addon/**/*.* -- but nothing inside a .xpi can list a folder, so the plugin
+// cannot discover them at run time. This writes the list it reads instead:
+// MANIFEST, one relative path per line. Git-ignored, like addon/content/katex.
+const workspaceRoot = join(root, "addon", "research-workspace");
+if (existsSync(workspaceRoot)) {
+  const walk = (folder) =>
+    readdirSync(folder)
+      .sort()
+      .flatMap((name) => {
+        const path = join(folder, name);
+        if (statSync(path).isDirectory()) {
+          return walk(path);
+        }
+        const rel = relative(workspaceRoot, path).split(sep).join("/");
+        return rel === "MANIFEST" || name === ".DS_Store" ? [] : [rel];
+      });
+  const files = walk(workspaceRoot);
+  if (!files.length) {
+    throw new Error("addon/research-workspace holds no files: the coordinator would start with no prompts.");
+  }
+  writeFileSync(
+    join(workspaceRoot, "MANIFEST"),
+    `# Written by scripts/scaffold-build.mjs. Read at run time by\n# src/modules/research/workspace.ts, which cannot list a folder inside a .xpi.\n${files.join("\n")}\n`,
+  );
+  console.log(`   \u2192 Listing ${files.length} coordinator template${files.length === 1 ? "" : "s"}`);
 }
 
 const ctx = await Config.loadConfig({});
