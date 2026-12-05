@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <link href="http://arxiv.org/api/query?search_query%3D%28cat%3Acs.LG%29" rel="self" type="application/atom+xml"/>
+  <title type="html">ArXiv Query: search_query=(cat:cs.LG) AND (all:"speculative decoding")</title>
+  <id>http://arxiv.org/api/aK3nB2k9QcLm1ZzYpR0oVt4sWxU</id>
+  <updated>2026-12-05T00:00:00-05:00</updated>
+  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">412</opensearch:totalResults>
+  <opensearch:startIndex xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">0</opensearch:startIndex>
+  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">3</opensearch:itemsPerPage>
+  <entry>
+    <id>http://arxiv.org/abs/2612.01844v1</id>
+    <updated>2026-12-03T18:02:11Z</updated>
+    <published>2026-12-03T18:02:11Z</published>
+    <title>Draft &amp; Verify at Scale: Speculative Decoding for Long-Context
+  Reasoning</title>
+    <summary>  We study speculative decoding when the draft model and the target model
+disagree about long-range structure. A staged verifier recovers 2.3x wall-clock
+speed-up on 128k-token prompts without changing the output distribution.
+</summary>
+    <author>
+      <name>Mei-Ling Chen</name>
+    </author>
+    <author>
+      <name>Tomás Ferreira</name>
+    </author>
+    <author>
+      <name>A. Okonkwo</name>
+    </author>
+    <arxiv:comment xmlns:arxiv="http://arxiv.org/schemas/atom">18 pages, 6 figures</arxiv:comment>
+    <link href="http://arxiv.org/abs/2612.01844v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="http://arxiv.org/pdf/2612.01844v1" rel="related" type="application/pdf"/>
+    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.20007v2</id>
+    <updated>2026-12-01T09:14:40Z</updated>
+    <published>2026-11-27T11:30:02Z</published>
+    <title>Tree Drafting Is All You Need?</title>
+    <summary>  A short note arguing that tree-structured drafts subsume most published
+speculative sampling schemes, with a counterexample for &lt;4B draft models.
+</summary>
+    <author>
+      <name>R. Singh</name>
+    </author>
+    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2509.00912v1</id>
+    <updated>2025-09-02T07:45:00Z</updated>
+    <published>2025-09-02T07:45:00Z</published>
+    <title>An Older Survey of Draft-Then-Verify Decoding</title>
+    <summary>  A survey from last year, kept here so the `since` filter has something to
+drop.
+</summary>
+    <author>
+      <name>J. Dupont</name>
+    </author>
+    <author>
+      <name>K. Yamada</name>
+    </author>
+    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+</feed>

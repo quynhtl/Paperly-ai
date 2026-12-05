@@ -1,0 +1,25 @@
+{
+  "recommendedPapers": [
+    {
+      "paperId": "1122334455667788990011223344556677889900",
+      "title": "Staged Verification for Long-Context Drafts",
+      "year": 2026,
+      "venue": "ICLR",
+      "citationCount": 12,
+      "externalIds": { "ArXiv": "2603.11119" },
+      "authors": [{ "authorId": "11", "name": "T. Ferreira" }]
+    },
+    {
+      "paperId": "2233445566778899001122334455667788990011",
+      "title": "Rejection Sampling Without a Draft Model",
+      "year": 2025,
+      "venue": "",
+      "citationCount": 57,
+      "externalIds": { "DOI": "10.1145/3712345.3712399" },
+      "authors": [
+        { "authorId": "12", "name": "A. Okonkwo" },
+        { "authorId": "13", "name": "N. Haddad" }
+      ]
+    }
+  ]
+}

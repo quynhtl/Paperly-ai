@@ -1,0 +1,29 @@
+[
+  {
+    "publishedAt": "2026-12-04T01:00:00.000Z",
+    "title": "Tree Drafting Is All You Need?",
+    "thumbnail": "https://cdn-thumbnails.huggingface.co/social-thumbnails/papers/2611.20007.png",
+    "numComments": 3,
+    "paper": {
+      "id": "2611.20007",
+      "title": "Tree Drafting Is All You Need?",
+      "summary": "A short note arguing that tree-structured drafts subsume most published speculative sampling schemes.",
+      "upvotes": 41,
+      "publishedAt": "2026-11-27T11:30:02.000Z",
+      "authors": [{ "name": "R. Singh" }]
+    }
+  },
+  {
+    "publishedAt": "2026-12-04T01:00:00.000Z",
+    "title": "Draft & Verify at Scale",
+    "numComments": 0,
+    "paper": {
+      "id": "2612.01844",
+      "title": "Draft & Verify at Scale: Speculative Decoding for Long-Context Reasoning",
+      "summary": "A staged verifier recovers 2.3x wall-clock speed-up on 128k-token prompts.",
+      "upvotes": 112,
+      "publishedAt": "2026-12-03T18:02:11.000Z",
+      "authors": [{ "name": "Mei-Ling Chen" }, { "name": "Tomás Ferreira" }]
+    }
+  }
+]

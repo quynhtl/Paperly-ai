@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "paperId": "3344556677889900112233445566778899001122",
+      "title": "Tree Drafting Is All You Need?",
+      "year": 2026,
+      "venue": "arXiv",
+      "citationCount": 4,
+      "externalIds": { "ArXiv": "2611.20007" }
+    },
+    {
+      "paperId": "4455667788990011223344556677889900112233",
+      "title": "On Tokeniser Mismatch",
+      "year": 2024,
+      "venue": "EMNLP",
+      "citationCount": 88,
+      "externalIds": { "DOI": "10.18653/v1/2024.emnlp-main.701" }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "offset": 0,
+  "next": 3,
+  "data": [
+    {
+      "contexts": [
+        "Our staged verifier follows the draft-then-verify formulation of [12], but replaces the single draft with a tree.",
+        "See [12] for the original formulation."
+      ],
+      "intents": ["methodology", "background"],
+      "isInfluential": true,
+      "citingPaper": {
+        "paperId": "8c1f9ab2d3e4f5061728394a5b6c7d8e9f001122",
+        "title": "Tree Drafting Is All You Need?",
+        "year": 2026,
+        "venue": "arXiv",
+        "citationCount": 4,
+        "externalIds": { "ArXiv": "2611.20007", "DOI": null },
+        "authors": [{ "authorId": "1741101", "name": "R. Singh" }]
+      }
+    },
+    {
+      "contexts": [],
+      "intents": [],
+      "isInfluential": false,
+      "citingPaper": {
+        "paperId": "aa22bb33cc44dd55ee66ff778899001122334455",
+        "title": "A Survey of Inference-Time Compute",
+        "year": 2026,
+        "venue": "Transactions on Machine Learning Research",
+        "citationCount": 31,
+        "externalIds": { "DOI": "10.5555/tmlr.2026.0042" },
+        "authors": [
+          { "authorId": "2", "name": "L. Moreau" },
+          { "authorId": "3", "name": "S. Adeyemi" },
+          { "authorId": "4", "name": "H. Park" },
+          { "authorId": "5", "name": "D. Novak" },
+          { "authorId": "6", "name": "P. Rossi" }
+        ]
+      }
+    },
+    {
+      "contexts": ["Unlike [12], we do not assume a shared tokeniser."],
+      "intents": ["result"],
+      "isInfluential": false,
+      "citingPaper": {
+        "paperId": "ff0099887766554433221100aabbccddeeff0011",
+        "title": "Cross-Tokeniser Speculative Sampling",
+        "year": 2026,
+        "venue": "NeurIPS",
+        "citationCount": 0,
+        "externalIds": {},
+        "authors": [{ "authorId": "7", "name": "Mei-Ling Chen" }]
+      }
+    }
+  ]
+}

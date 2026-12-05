@@ -1,0 +1,984 @@
+// The scholar-search MCP server: where Research Studio's candidates come from.
+//
+// arXiv, Semantic Scholar, OpenReview and Hugging Face's daily list, all read
+// through one injected `fetchText`, so this file stays pure: its test loads it
+// straight into Node and feeds it recorded bodies, a fake clock and a fake
+// sleep. Only erasable TypeScript and `import type` here, like the rest of the
+// pure research modules.
+//
+// Two rules in here are load-bearing rather than tidy:
+//
+//  * arXiv's terms of use allow one request every three seconds from one
+//    caller, and no parallel bursts. Every arXiv call goes through the throttle
+//    below; a digest that wants fifty papers waits rather than hammers.
+//  * No PDF is ever fetched. Paperly keeps metadata and a link back to the
+//    source, so no publisher's file is copied onto the user's machine by this
+//    surface or re-served from it.
+//
+// Hugging Face's daily list is a popularity signal, not a source of record, so
+// it is the one tool here that never fails: a broken day would otherwise take
+// the whole digest with it.
+
+import type { McpHost, McpTool, McpToolResult } from "../../agent/mcpProtocol";
+
+/** arXiv's published rate limit, in milliseconds. Not a tuning knob. */
+export const ARXIV_MIN_INTERVAL_MS = 3000;
+
+/** Results are read by a model in a long flow: keep each answer small. */
+const RESULT_LIMIT = 4000;
+
+const SUMMARY_LIMIT = 160;
+const CONTEXT_LIMIT = 220;
+
+export interface ScholarDependencies {
+  /** One HTTP GET. The real one is Zotero.HTTP.request; the test fakes it. */
+  fetchText(url: string, headers?: Record<string, string>): Promise<{ status: number; text: string }>;
+  /** The Semantic Scholar key from the pref agent.research.s2ApiKey, or "". */
+  s2ApiKey(): string;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  version: string;
+}
+
+/* -------------------------------------------------------------- throttle */
+
+export interface Throttle {
+  run<T>(task: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * Serialises tasks and keeps at least `minIntervalMs` between the moments they
+ * start. Measuring from the start, not the end, is what arXiv asks for: one
+ * request every three seconds, whatever each request costs.
+ *
+ * Pure, so the test can prove the waits with a counted clock instead of really
+ * waiting nine seconds for three calls.
+ */
+export function createThrottle(
+  deps: { now(): number; sleep(ms: number): Promise<void> },
+  minIntervalMs: number,
+): Throttle {
+  // The tail of the queue. Failures are swallowed here only so that one bad
+  // request does not stop the ones behind it; the caller still sees its own.
+  let queue: Promise<unknown> = Promise.resolve();
+  let startedLast: number | null = null;
+
+  function run<T>(task: () => Promise<T>): Promise<T> {
+    const result = queue.then(async () => {
+      if (startedLast !== null) {
+        const remaining = minIntervalMs - (deps.now() - startedLast);
+        if (remaining > 0) {
+          await deps.sleep(remaining);
+        }
+      }
+      startedLast = deps.now();
+      return task();
+    });
+    queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  return { run };
+}
+
+const throttles = new WeakMap<ScholarDependencies, Throttle>();
+
+/** One throttle per dependency object, so it spans calls within a flow. */
+function arxivThrottle(deps: ScholarDependencies): Throttle {
+  let throttle = throttles.get(deps);
+  if (!throttle) {
+    throttle = createThrottle(deps, ARXIV_MIN_INTERVAL_MS);
+    throttles.set(deps, throttle);
+  }
+  return throttle;
+}
+
+/* --------------------------------------------------------------- scoring */
+
+function clamp01(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+/**
+ * The digest's one ranking rule, written down once so the Coordinator and the
+ * window cannot drift apart: relevance carries it, acceptance is worth a
+ * quarter, and the noisy signals (upvotes, citation velocity) a sixth.
+ */
+export function scoreCandidate(parts: { relevance: number; quality: number; signal: number }): number {
+  const raw =
+    0.6 * clamp01(parts.relevance) + 0.25 * clamp01(parts.quality) + 0.15 * clamp01(parts.signal);
+  return Math.round(raw * 1000) / 1000;
+}
+
+/**
+ * Quality from a venue label such as "oral@NeurIPS 2026". Anything that is not
+ * an acceptance decision scores whatever the caller thinks a preprint is worth,
+ * which is a judgement about the project, not about the paper.
+ */
+export function qualityFromLabel(label: string, preprintScore = 0.4): number {
+  const text = String(label || "").toLowerCase();
+  if (text.includes("spotlight")) {
+    return 0.85;
+  }
+  if (text.includes("oral")) {
+    return 1;
+  }
+  if (text.includes("poster")) {
+    return 0.7;
+  }
+  return clamp01(preprintScore);
+}
+
+/* ----------------------------------------------------------------- text */
+
+function failureMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (error && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return String(error);
+}
+
+function collapse(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function trim(text: string, limit: number): string {
+  const flat = collapse(text);
+  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
+}
+
+function toStringArray(value: unknown): string[] {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? // Models hand a list over as "cs.LG, cs.CL" often enough to accept it.
+        value.split(",")
+      : [];
+  return raw.map((entry) => String(entry ?? "").trim()).filter(Boolean);
+}
+
+function toLimit(value: unknown, fallback: number, most: number): number {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 1) {
+    return fallback;
+  }
+  return Math.min(most, Math.floor(number));
+}
+
+interface ScholarPaper {
+  title: string;
+  year: string;
+  venue: string;
+  authors: string[];
+  id: string;
+  link: string;
+  /** What this tool is about: contexts, upvotes, a decision, a category. */
+  extra: string[];
+}
+
+function paperLine(index: number, paper: ScholarPaper): string {
+  const where = [paper.year, paper.venue].filter(Boolean).join(", ");
+  const authors =
+    paper.authors.length > 4
+      ? `${paper.authors.slice(0, 4).join(", ")}, et al.`
+      : paper.authors.join(", ");
+  const parts = [`${index}. ${paper.title || "(untitled)"}${where ? ` (${where})` : ""}`];
+  parts.push(authors || "authors unknown");
+  parts.push(paper.id || "no id");
+  if (paper.link) {
+    parts.push(paper.link);
+  }
+  for (const field of paper.extra) {
+    if (field) {
+      parts.push(field);
+    }
+  }
+  return parts.join(" — ");
+}
+
+/** Numbered list under a header, cut to the result limit and saying so. */
+function listResult(header: string, papers: ScholarPaper[], notes: string[]): McpToolResult {
+  const lines = papers.map((paper, index) => paperLine(index + 1, paper));
+  const tail = notes.filter(Boolean);
+  const kept: string[] = [];
+  let used = header.length;
+  for (const line of lines) {
+    if (kept.length && used + line.length + 1 > RESULT_LIMIT) {
+      break;
+    }
+    kept.push(line);
+    used += line.length + 1;
+  }
+  if (kept.length < lines.length) {
+    tail.push(
+      `(${lines.length - kept.length} of ${lines.length} results were cut to keep this answer short; ask again with a smaller limit or a narrower query.)`,
+    );
+  }
+  return { text: [header, kept.join("\n"), tail.join("\n")].filter(Boolean).join("\n\n") };
+}
+
+/* ----------------------------------------------------------- arXiv parsing */
+
+export interface ArxivEntry {
+  /** The abs URL arXiv gives as the entry id. */
+  id: string;
+  /** Just the identifier, version included: "2405.01234v2". */
+  arxivId: string;
+  title: string;
+  summary: string;
+  published: string;
+  updated: string;
+  authors: string[];
+  primaryCategory: string;
+  categories: string[];
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (whole, body: string) => {
+    if (body.charAt(0) === "#") {
+      const code =
+        body.charAt(1) === "x" || body.charAt(1) === "X"
+          ? parseInt(body.slice(2), 16)
+          : parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : whole;
+    }
+    const named = ENTITIES[body.toLowerCase()];
+    return named === undefined ? whole : named;
+  });
+}
+
+/** The bodies of the <entry> elements, without needing them to be well-formed. */
+function entryBlocks(xml: string): string[] {
+  const blocks: string[] = [];
+  let at = 0;
+  for (;;) {
+    const open = xml.indexOf("<entry", at);
+    if (open < 0) {
+      break;
+    }
+    const after = xml.charAt(open + 6);
+    const head = xml.indexOf(">", open);
+    if (head < 0) {
+      break;
+    }
+    if (after !== ">" && !/\s/.test(after)) {
+      at = head + 1;
+      continue;
+    }
+    const close = xml.indexOf("</entry>", head);
+    const end = close < 0 ? xml.length : close;
+    blocks.push(xml.slice(head + 1, end));
+    at = close < 0 ? xml.length : close + 8;
+  }
+  return blocks;
+}
+
+function tagText(block: string, name: string): string {
+  const match = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(block);
+  return match ? decodeEntities(collapse(match[1])) : "";
+}
+
+function attributeValues(block: string, tag: string, attribute: string): string[] {
+  const found: string[] = [];
+  const pattern = new RegExp(`<${tag}(\\s[^>]*)?/?>`, "g");
+  for (;;) {
+    const match = pattern.exec(block);
+    if (!match) {
+      break;
+    }
+    const value = new RegExp(`\\b${attribute}\\s*=\\s*"([^"]*)"`).exec(match[1] || "");
+    if (value) {
+      found.push(decodeEntities(value[1]));
+    }
+  }
+  return found;
+}
+
+/**
+ * A tolerant reader for arXiv's Atom feed. There is no DOM parser in a plugin
+ * sandbox worth reaching for here, and none at all in the Node process that
+ * runs this file's test, so the feed is read as text: entry by entry, tag by
+ * tag, ignoring whatever else arXiv puts in the document.
+ */
+export function parseArxivAtom(xml: string): ArxivEntry[] {
+  const entries: ArxivEntry[] = [];
+  for (const block of entryBlocks(String(xml || ""))) {
+    const id = tagText(block, "id");
+    const authors: string[] = [];
+    const authorPattern = /<author(?:\s[^>]*)?>([\s\S]*?)<\/author>/g;
+    for (;;) {
+      const match = authorPattern.exec(block);
+      if (!match) {
+        break;
+      }
+      const name = tagText(match[1], "name");
+      if (name) {
+        authors.push(name);
+      }
+    }
+    const categories = attributeValues(block, "category", "term");
+    const primary = attributeValues(block, "arxiv:primary_category", "term");
+    const title = tagText(block, "title");
+    if (!id && !title) {
+      continue;
+    }
+    entries.push({
+      id,
+      arxivId: /\/abs\/(.+)$/.exec(id)?.[1] || id,
+      title,
+      summary: tagText(block, "summary"),
+      published: tagText(block, "published"),
+      updated: tagText(block, "updated"),
+      authors,
+      primaryCategory: primary[0] || categories[0] || "",
+      categories,
+    });
+  }
+  return entries;
+}
+
+/* ------------------------------------------------------------------ tools */
+
+const NO_PDF = "Metadata and a link only: Paperly never downloads the PDF.";
+
+export const SCHOLAR_SEARCH_TOOLS: McpTool[] = [
+  {
+    name: "arxiv_query",
+    title: "arXiv query",
+    description:
+      `New arXiv submissions in given categories matching given keywords, newest first. ${NO_PDF} ` +
+      "arXiv allows one request every three seconds, so several calls in a row take seconds each: ask for one wide query rather than many narrow ones.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        categories: {
+          type: "array",
+          description: 'arXiv categories, e.g. ["cs.LG", "cs.CL"]. At least one of categories or keywords.',
+        },
+        keywords: {
+          type: "array",
+          description: 'Phrases to match anywhere in the record, e.g. ["chain of thought"].',
+        },
+        since: {
+          type: "string",
+          description: "ISO date (2026-11-01); entries submitted before it are dropped.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "At most this many (default 15)." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "s2_recommend",
+    title: "Semantic Scholar recommendations",
+    description:
+      "Papers Semantic Scholar recommends from papers the project keeps (positive) and papers the user has dropped (negative). " +
+      "Paperly can only reach the single-paper form of this endpoint, so the first positive id is used and negatives are ignored; " +
+      `drop what you do not want yourself. ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        positiveIds: {
+          type: "array",
+          description: 'Paper ids Semantic Scholar understands, e.g. ["arXiv:2405.01234", "DOI:10.1145/3442188"].',
+        },
+        negativeIds: { type: "array", description: "Ids to steer away from, when the endpoint supports it." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many (default 20)." },
+      },
+      required: ["positiveIds"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "s2_forpaper",
+    title: "Recommendations for one paper",
+    description: `Papers Semantic Scholar recommends from one paper. ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: 'A Semantic Scholar paper id, "arXiv:2405.01234", "DOI:…" or "CorpusId:…".' },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many (default 20)." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "s2_citations",
+    title: "Citations of a paper",
+    description:
+      "Papers that cite a paper, with the sentence each one cites it in and whether the citation is influential. " +
+      `Use it to see what a core paper has set off since. ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: 'A Semantic Scholar paper id, "arXiv:2405.01234" or "DOI:…".' },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many (default 20)." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "s2_author_papers",
+    title: "An author's papers",
+    description: `Papers by one Semantic Scholar author id, for following a group's output. ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        authorId: { type: "string", description: "A Semantic Scholar author id, e.g. 1741101." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many (default 20)." },
+      },
+      required: ["authorId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "openreview_venue",
+    title: "OpenReview venue",
+    description:
+      "Submissions to an OpenReview venue, with the acceptance decision when the venue has published it " +
+      `(that is what tells an oral from a spotlight from a poster). ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        venueId: { type: "string", description: 'A venue id, e.g. "ICLR.cc/2026/Conference".' },
+        withReplies: {
+          type: "boolean",
+          description: "Also read each submission's replies, where decisions usually live. Slower.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "At most this many (default 50)." },
+      },
+      required: ["venueId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: "hf_daily",
+    title: "Hugging Face daily papers",
+    description:
+      "Today's Hugging Face daily papers with their upvotes. A popularity signal only, and never an error: " +
+      `if the list is unavailable this says so and the digest carries on without it. ${NO_PDF}`,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+];
+
+const HOST_INSTRUCTIONS =
+  "scholar-search reads arXiv, Semantic Scholar, OpenReview and Hugging Face. " +
+  "arXiv is throttled to one request every three seconds, one at a time, as its terms of use require: expect arxiv_query to take seconds and batch your categories into one call. " +
+  "No PDF is ever fetched or stored; you get metadata and a link to the source, and a paper's text only once the user has added it to their library. " +
+  "Hugging Face's daily list is a secondary popularity signal: it never fails the flow, so treat a missing list as no news. " +
+  "Score candidates as 0.60 relevance + 0.25 quality + 0.15 signal.";
+
+/* ------------------------------------------------------------------ arXiv */
+
+function searchQuery(categories: string[], keywords: string[]): string {
+  const groups: string[] = [];
+  if (categories.length) {
+    groups.push(`(${categories.map((category) => `cat:${category}`).join(" OR ")})`);
+  }
+  if (keywords.length) {
+    groups.push(
+      `(${keywords.map((keyword) => `all:"${keyword.replace(/"/g, "")}"`).join(" OR ")})`,
+    );
+  }
+  return groups.join(" AND ");
+}
+
+async function arxivQuery(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const categories = toStringArray(args.categories);
+  const keywords = toStringArray(args.keywords);
+  if (!categories.length && !keywords.length) {
+    return {
+      text: "arxiv_query needs at least one category or keyword. Categories look like cs.LG; keywords are phrases such as \"speculative decoding\".",
+      isError: true,
+    };
+  }
+  const limit = toLimit(args.limit, 15, 50);
+  const since = args.since === undefined || args.since === null ? "" : String(args.since).trim();
+  let sinceAt = 0;
+  if (since) {
+    sinceAt = Date.parse(since.length === 10 ? `${since}T00:00:00Z` : since);
+    if (!Number.isFinite(sinceAt)) {
+      return { text: `"${since}" is not a date Paperly could read; use 2026-11-01.`, isError: true };
+    }
+  }
+  // Asking for more than the limit leaves room for the `since` cut below.
+  const wanted = Math.min(100, sinceAt ? limit * 2 : limit);
+  const url =
+    "http://export.arxiv.org/api/query?search_query=" +
+    encodeURIComponent(searchQuery(categories, keywords)) +
+    `&start=0&max_results=${wanted}&sortBy=submittedDate&sortOrder=descending`;
+
+  const answer = await arxivThrottle(deps).run(() =>
+    deps.fetchText(url, { Accept: "application/atom+xml" }),
+  );
+  if (answer.status < 200 || answer.status >= 300) {
+    return {
+      text: `arXiv answered HTTP ${answer.status}. It rejects malformed queries and throttles callers; wait a few seconds and try one simpler query.`,
+      isError: true,
+    };
+  }
+  const entries = parseArxivAtom(answer.text);
+  if (!entries.length) {
+    if (!/<feed[\s>]/.test(answer.text)) {
+      return {
+        text: "arXiv did not return an Atom feed. Its API was probably down or behind an error page; try again in a minute.",
+        isError: true,
+      };
+    }
+    return { text: `No arXiv submissions match ${searchQuery(categories, keywords)}.` };
+  }
+  const fresh = sinceAt
+    ? entries.filter((entry) => {
+        const at = Date.parse(entry.published || entry.updated);
+        return !Number.isFinite(at) || at >= sinceAt;
+      })
+    : entries;
+  const notes: string[] = [];
+  if (sinceAt && fresh.length < entries.length) {
+    notes.push(`(${entries.length - fresh.length} older than ${since} were dropped.)`);
+  }
+  const papers: ScholarPaper[] = fresh.slice(0, limit).map((entry) => ({
+    title: entry.title,
+    year: (entry.published || entry.updated).slice(0, 4),
+    venue: "arXiv",
+    authors: entry.authors,
+    id: `arXiv:${entry.arxivId}`,
+    link: entry.id,
+    extra: [
+      entry.primaryCategory,
+      entry.published ? `submitted ${entry.published.slice(0, 10)}` : "",
+      trim(entry.summary, SUMMARY_LIMIT),
+    ],
+  }));
+  if (!papers.length) {
+    return { text: `All ${entries.length} arXiv matches were submitted before ${since}.` };
+  }
+  return listResult(
+    `arXiv, newest first — ${searchQuery(categories, keywords)}`,
+    papers,
+    notes,
+  );
+}
+
+/* -------------------------------------------------------- Semantic Scholar */
+
+const KEY_NOTICE =
+  "No Semantic Scholar API key is set, so Paperly is sharing the public pool and may be rate limited. You can add one in Paperly's settings, under Research Studio.";
+
+interface S2Answer {
+  data?: unknown;
+  failure?: McpToolResult;
+}
+
+async function s2Json(url: string, deps: ScholarDependencies): Promise<S2Answer> {
+  const key = deps.s2ApiKey();
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (key) {
+    headers["x-api-key"] = key;
+  }
+  const answer = await deps.fetchText(url, headers);
+  if (answer.status === 429) {
+    return {
+      failure: {
+        text:
+          "Semantic Scholar is rate limiting Paperly (HTTP 429). " +
+          (key
+            ? "Even with a key the per-second limit is low: wait a few seconds and ask for fewer papers."
+            : "The shared pool allows very few requests; an API key fixes this. Add one in Paperly's settings, under Research Studio, then try again."),
+        isError: true,
+      },
+    };
+  }
+  if (answer.status === 404) {
+    return {
+      failure: {
+        text: "Semantic Scholar does not know that id. Try another form of it: arXiv:2405.01234, DOI:10.1145/3442188 or CorpusId:12345.",
+        isError: true,
+      },
+    };
+  }
+  if (answer.status < 200 || answer.status >= 300) {
+    return {
+      failure: {
+        text: `Semantic Scholar answered HTTP ${answer.status}. Try again in a moment; if it keeps happening, carry on without it and say so.`,
+        isError: true,
+      },
+    };
+  }
+  try {
+    return { data: JSON.parse(answer.text) };
+  } catch (error) {
+    return {
+      failure: {
+        text: `Semantic Scholar's answer was not JSON (${failureMessage(error)}). That is usually a maintenance page; try again in a minute.`,
+        isError: true,
+      },
+    };
+  }
+}
+
+function withKeyNotice(notes: string[], deps: ScholarDependencies): string[] {
+  return deps.s2ApiKey() ? notes : [...notes, KEY_NOTICE];
+}
+
+function authorNames(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value
+        .map((author) =>
+          author && typeof author === "object"
+            ? String((author as { name?: unknown }).name ?? "")
+            : String(author ?? ""),
+        )
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : [];
+}
+
+function externalId(paper: Record<string, unknown>): { id: string; link: string } {
+  const external = (paper.externalIds || {}) as Record<string, unknown>;
+  const arxiv = external.ArXiv ? String(external.ArXiv) : "";
+  const doi = external.DOI ? String(external.DOI) : "";
+  const paperId = paper.paperId ? String(paper.paperId) : "";
+  if (arxiv) {
+    return { id: `arXiv:${arxiv}`, link: `https://arxiv.org/abs/${arxiv}` };
+  }
+  if (doi) {
+    return { id: `DOI:${doi}`, link: `https://doi.org/${doi}` };
+  }
+  if (paperId) {
+    return { id: `S2:${paperId}`, link: `https://www.semanticscholar.org/paper/${paperId}` };
+  }
+  return { id: "", link: "" };
+}
+
+function s2Paper(raw: unknown, extra: string[] = []): ScholarPaper {
+  const paper = (raw || {}) as Record<string, unknown>;
+  const { id, link } = externalId(paper);
+  const citations = Number(paper.citationCount);
+  return {
+    title: collapse(String(paper.title ?? "")),
+    year: paper.year ? String(paper.year) : "",
+    venue: collapse(String(paper.venue ?? "")),
+    authors: authorNames(paper.authors),
+    id,
+    link,
+    extra: [...extra, Number.isFinite(citations) ? `${citations} citations` : ""],
+  };
+}
+
+function arrayOf(data: unknown, name: string): unknown[] {
+  const value = data && typeof data === "object" ? (data as Record<string, unknown>)[name] : null;
+  return Array.isArray(value) ? value : [];
+}
+
+async function s2ForPaper(
+  id: string,
+  limit: number,
+  deps: ScholarDependencies,
+  notes: string[],
+): Promise<McpToolResult> {
+  const url =
+    `https://api.semanticscholar.org/recommendations/v1/papers/forpaper/${encodeURIComponent(id)}` +
+    `?fields=title,year,venue,authors,externalIds,citationCount&limit=${limit}`;
+  const answer = await s2Json(url, deps);
+  if (answer.failure) {
+    return answer.failure;
+  }
+  const papers = arrayOf(answer.data, "recommendedPapers").map((paper) => s2Paper(paper));
+  if (!papers.length) {
+    return {
+      text: [`Semantic Scholar recommends nothing from ${id}.`, ...withKeyNotice(notes, deps)]
+        .filter(Boolean)
+        .join("\n\n"),
+    };
+  }
+  return listResult(`Recommended from ${id}`, papers, withKeyNotice(notes, deps));
+}
+
+async function s2Recommend(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const positive = toStringArray(args.positiveIds);
+  const negative = toStringArray(args.negativeIds);
+  if (!positive.length) {
+    return {
+      text: "s2_recommend needs at least one positive paper id, such as arXiv:2405.01234. Take them from the project's core papers.",
+      isError: true,
+    };
+  }
+  const limit = toLimit(args.limit, 20, 100);
+  const notes: string[] = [];
+  // The set form of this endpoint is a POST, and Paperly's HTTP helper for this
+  // surface is deliberately GET-only, so the recommendation is for one paper.
+  if (negative.length) {
+    notes.push(
+      `Semantic Scholar only takes positive and negative examples together on a POST endpoint, which this read-only surface cannot call, so the ${negative.length} negative example(s) were ignored and the recommendation is from ${positive[0]} alone. Drop what the user has already rejected yourself.`,
+    );
+  } else if (positive.length > 1) {
+    notes.push(
+      `Only the first of the ${positive.length} positive ids was used (${positive[0]}): the multi-paper form is a POST this surface cannot call. Call s2_forpaper for the others.`,
+    );
+  }
+  return s2ForPaper(positive[0], limit, deps, notes);
+}
+
+async function s2Forpaper(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  return s2ForPaper(String(args.id || "").trim(), toLimit(args.limit, 20, 100), deps, []);
+}
+
+async function s2Citations(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const id = String(args.id || "").trim();
+  const limit = toLimit(args.limit, 20, 100);
+  const url =
+    `https://api.semanticscholar.org/graph/v1/paper/${encodeURIComponent(id)}/citations` +
+    `?fields=title,year,venue,authors,externalIds,contexts,intents,isInfluential&limit=${limit}`;
+  const answer = await s2Json(url, deps);
+  if (answer.failure) {
+    return answer.failure;
+  }
+  const papers = arrayOf(answer.data, "data").map((raw) => {
+    const row = (raw || {}) as Record<string, unknown>;
+    const contexts = Array.isArray(row.contexts) ? row.contexts.map((context) => String(context)) : [];
+    const intents = Array.isArray(row.intents) ? row.intents.map((intent) => String(intent)) : [];
+    return s2Paper(row.citingPaper, [
+      row.isInfluential ? "influential" : "",
+      intents.length ? `intent: ${intents.join(", ")}` : "",
+      contexts.length ? `cites it as: "${trim(contexts[0], CONTEXT_LIMIT)}"` : "",
+    ]);
+  });
+  if (!papers.length) {
+    return {
+      text: [`Semantic Scholar has no citations of ${id} yet.`, ...withKeyNotice([], deps)]
+        .filter(Boolean)
+        .join("\n\n"),
+    };
+  }
+  return listResult(`Papers citing ${id}`, papers, withKeyNotice([], deps));
+}
+
+async function s2AuthorPapers(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const authorId = String(args.authorId || "").trim();
+  const limit = toLimit(args.limit, 20, 100);
+  const url =
+    `https://api.semanticscholar.org/graph/v1/author/${encodeURIComponent(authorId)}/papers` +
+    `?fields=title,year,venue,externalIds,citationCount&limit=${limit}`;
+  const answer = await s2Json(url, deps);
+  if (answer.failure) {
+    return answer.failure;
+  }
+  const papers = arrayOf(answer.data, "data").map((paper) => s2Paper(paper));
+  if (!papers.length) {
+    return {
+      text: [`Semantic Scholar lists no papers for author ${authorId}.`, ...withKeyNotice([], deps)]
+        .filter(Boolean)
+        .join("\n\n"),
+    };
+  }
+  return listResult(`Papers by author ${authorId}`, papers, withKeyNotice([], deps));
+}
+
+/* ------------------------------------------------------------ OpenReview */
+
+/** API2 wraps every content field as {value: …}; older notes do not. */
+function noteValue(content: unknown, name: string): unknown {
+  if (!content || typeof content !== "object") {
+    return undefined;
+  }
+  const field = (content as Record<string, unknown>)[name];
+  if (field && typeof field === "object" && !Array.isArray(field) && "value" in field) {
+    return (field as { value: unknown }).value;
+  }
+  return field;
+}
+
+function decisionOf(note: Record<string, unknown>): string {
+  // `venue` is where a published decision lands ("ICLR 2026 oral"); `venueid`
+  // is only the venue's name, so it would answer every time and say nothing.
+  for (const name of ["decision", "venue", "recommendation"]) {
+    const value = noteValue(note.content, name);
+    if (typeof value === "string" && value.trim()) {
+      return collapse(value);
+    }
+  }
+  const replies = (note.details as Record<string, unknown> | undefined)?.replies;
+  for (const reply of Array.isArray(replies) ? replies : []) {
+    const value = noteValue((reply as Record<string, unknown>).content, "decision");
+    if (typeof value === "string" && value.trim()) {
+      return collapse(value);
+    }
+  }
+  return "";
+}
+
+async function openreviewVenue(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const venueId = String(args.venueId || "").trim();
+  const limit = toLimit(args.limit, 50, 200);
+  const url =
+    `https://api2.openreview.net/notes?content.venueid=${encodeURIComponent(venueId)}&limit=${limit}` +
+    (args.withReplies ? "&details=replies" : "");
+  const answer = await deps.fetchText(url, { Accept: "application/json" });
+  if (answer.status < 200 || answer.status >= 300) {
+    return {
+      text: `OpenReview answered HTTP ${answer.status} for venue "${venueId}". Check the venue id (it looks like ICLR.cc/2026/Conference) and try again.`,
+      isError: true,
+    };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(answer.text);
+  } catch (error) {
+    return {
+      text: `OpenReview's answer was not JSON (${failureMessage(error)}). Try again in a minute.`,
+      isError: true,
+    };
+  }
+  const notes = arrayOf(data, "notes");
+  if (!notes.length) {
+    return { text: `OpenReview lists no submissions under venue id "${venueId}".` };
+  }
+  const papers: ScholarPaper[] = notes.map((raw) => {
+    const note = (raw || {}) as Record<string, unknown>;
+    const id = String(note.id ?? note.forum ?? "");
+    const decision = decisionOf(note);
+    const authors = noteValue(note.content, "authors");
+    const title = noteValue(note.content, "title");
+    const keywords = noteValue(note.content, "keywords");
+    return {
+      title: collapse(String(title ?? "")),
+      year: /\b(20\d\d)\b/.exec(venueId)?.[1] || "",
+      venue: venueId,
+      authors: authorNames(authors),
+      id: id ? `OpenReview:${id}` : "",
+      link: id ? `https://openreview.net/forum?id=${id}` : "",
+      extra: [
+        decision ? `decision: ${decision}` : "decision not published yet",
+        Array.isArray(keywords) ? trim(keywords.join(", "), SUMMARY_LIMIT) : "",
+      ],
+    };
+  });
+  return listResult(`OpenReview submissions to ${venueId}`, papers, []);
+}
+
+/* ---------------------------------------------------------- Hugging Face */
+
+async function hfDaily(deps: ScholarDependencies): Promise<McpToolResult> {
+  const unavailable = (why: string): McpToolResult => ({
+    // Never isError: a missing popularity signal must not break a digest.
+    text: `Hugging Face's daily papers were unavailable (${why}). This is a secondary signal, so carry on without it and say so in the digest.`,
+  });
+  try {
+    const answer = await deps.fetchText("https://huggingface.co/api/daily_papers", {
+      Accept: "application/json",
+    });
+    if (answer.status < 200 || answer.status >= 300) {
+      return unavailable(`HTTP ${answer.status}`);
+    }
+    const data = JSON.parse(answer.text);
+    const rows = Array.isArray(data) ? data : arrayOf(data, "dailyPapers");
+    if (!rows.length) {
+      return { text: "Hugging Face's daily papers list is empty today." };
+    }
+    const papers: ScholarPaper[] = rows
+      .map((raw) => {
+        const row = (raw || {}) as Record<string, unknown>;
+        const paper = (row.paper || {}) as Record<string, unknown>;
+        const arxivId = String(paper.id ?? row.id ?? "");
+        const upvotes = Number(paper.upvotes ?? row.upvotes);
+        const at = String(paper.publishedAt ?? row.publishedAt ?? "");
+        return {
+          upvotes: Number.isFinite(upvotes) ? upvotes : -1,
+          title: collapse(String(paper.title ?? row.title ?? "")),
+          year: at.slice(0, 4),
+          venue: "arXiv via Hugging Face",
+          authors: authorNames(paper.authors),
+          id: arxivId ? `arXiv:${arxivId}` : "",
+          link: arxivId ? `https://huggingface.co/papers/${arxivId}` : "",
+        };
+      })
+      // Upvotes are the whole point of this list, so lead with the loudest.
+      .sort((a, b) => b.upvotes - a.upvotes)
+      .map((row) => ({
+        title: row.title,
+        year: row.year,
+        venue: row.venue,
+        authors: row.authors,
+        id: row.id,
+        link: row.link,
+        extra: [row.upvotes >= 0 ? `${row.upvotes} upvotes` : ""],
+      }));
+    return listResult("Hugging Face daily papers (popularity only)", papers, []);
+  } catch (error) {
+    return unavailable(failureMessage(error));
+  }
+}
+
+/* --------------------------------------------------------------- dispatch */
+
+export async function callScholarSearchTool(
+  name: string,
+  args: Record<string, unknown>,
+  deps: ScholarDependencies,
+): Promise<McpToolResult> {
+  if (!SCHOLAR_SEARCH_TOOLS.some((tool) => tool.name === name)) {
+    return {
+      text: `Unknown tool ${name}. scholar-search offers: ${SCHOLAR_SEARCH_TOOLS.map((tool) => tool.name).join(", ")}.`,
+      isError: true,
+    };
+  }
+  try {
+    switch (name) {
+      case "arxiv_query":
+        return await arxivQuery(args, deps);
+      case "s2_recommend":
+        return await s2Recommend(args, deps);
+      case "s2_forpaper":
+        return await s2Forpaper(args, deps);
+      case "s2_citations":
+        return await s2Citations(args, deps);
+      case "s2_author_papers":
+        return await s2AuthorPapers(args, deps);
+      case "openreview_venue":
+        return await openreviewVenue(args, deps);
+      case "hf_daily":
+        return await hfDaily(deps);
+      default:
+        return { text: `${name} is declared but not implemented.`, isError: true };
+    }
+  } catch (error) {
+    return {
+      text: `${name} could not be run: ${failureMessage(error)}. The machine may be offline; tell the user rather than retrying in a loop.`,
+      isError: true,
+    };
+  }
+}
+
+export function createScholarSearchHost(deps: ScholarDependencies): McpHost {
+  return {
+    serverInfo: { name: "scholar_search", title: "Scholar search", version: deps.version },
+    instructions: HOST_INSTRUCTIONS,
+    tools: () => SCHOLAR_SEARCH_TOOLS,
+    call: (name, args) => callScholarSearchTool(name, args, deps),
+  };
+}

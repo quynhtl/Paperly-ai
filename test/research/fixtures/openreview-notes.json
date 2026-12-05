@@ -1,0 +1,32 @@
+{
+  "count": 2,
+  "notes": [
+    {
+      "id": "Qx7LmN2pZa",
+      "forum": "Qx7LmN2pZa",
+      "content": {
+        "title": { "value": "Staged Verification for Long-Context Drafts" },
+        "authors": { "value": ["Tomás Ferreira", "Mei-Ling Chen"] },
+        "keywords": { "value": ["speculative decoding", "long context", "inference"] },
+        "venue": { "value": "ICLR 2026 oral" },
+        "venueid": { "value": "ICLR.cc/2026/Conference" }
+      },
+      "details": {
+        "replies": [
+          { "id": "r1", "content": { "comment": { "value": "Nice ablation." } } },
+          { "id": "r2", "content": { "decision": { "value": "Accept (oral)" } } }
+        ]
+      }
+    },
+    {
+      "id": "Bk9QrT4wXy",
+      "forum": "Bk9QrT4wXy",
+      "content": {
+        "title": { "value": "Cross-Tokeniser Speculative Sampling" },
+        "authors": { "value": ["R. Singh"] },
+        "keywords": { "value": ["tokenisation", "decoding"] },
+        "venueid": { "value": "ICLR.cc/2026/Conference" }
+      }
+    }
+  ]
+}
