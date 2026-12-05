@@ -40,6 +40,14 @@ import {
   unregisterStarredPapers,
 } from "./modules/starredPapers";
 import { initAgent, shutdownAgent } from "./modules/agent/agentService";
+import { initResearch, shutdownResearch } from "./modules/research/researchService";
+import {
+  closeResearchStudio,
+  registerResearchMenu,
+  registerResearchStudioWindow,
+  removeResearchMenu,
+  unregisterResearchStudioWindow,
+} from "./modules/researchWindow";
 import type { ScopeContext } from "./types/scope";
 
 let scopeChangeCallback: ((scope: ScopeContext | null) => void) | null = null;
@@ -98,6 +106,14 @@ async function onStartup() {
     initAgent();
   } catch (e) {
     ztoolkit.log("Paperly Agent init failed:", e);
+  }
+
+  // Research Studio's own endpoints on the local server. Separate token,
+  // separate tools, separate window; inert until a flow is run.
+  try {
+    initResearch();
+  } catch (e) {
+    ztoolkit.log("Paperly Research Studio init failed:", e);
   }
 
   // Register preferences pane
@@ -188,6 +204,9 @@ async function onMainWindowLoad(win: Window): Promise<void> {
 
   loadStylesheet(win);
   registerWebAIColumnMenu(win);
+  // View > Paperly Research Studio: the only entry point for the multi-agent
+  // surface, so nothing in the running layout has to move.
+  registerResearchMenu(win);
   // The menu entry goes up whether or not the bot does: it is the switch that
   // brings the bot back after it has been turned off.
   registerFloatingBotMenu(win);
@@ -263,6 +282,8 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   removeWebAIColumn(win);
   uninstallFloatingBot(win);
   removeFloatingBotMenu(win);
+  removeResearchMenu(win);
+  closeResearchStudio();
   uninstallWebAINewWindowHandler(win);
   unloadStylesheet(win);
   addon.data.dialog?.window?.close();
@@ -275,6 +296,15 @@ async function onShutdown(): Promise<void> {
     await shutdownAgent();
   } catch (e) {
     ztoolkit.log("Paperly Agent shutdown failed:", e);
+  }
+
+  // Stops any research flow still running, closes the studio and removes its
+  // endpoints, for the same reason: no child process outlives the plugin.
+  try {
+    closeResearchStudio();
+    await shutdownResearch();
+  } catch (e) {
+    ztoolkit.log("Paperly Research Studio shutdown failed:", e);
   }
 
   unregisterScopeNotifier();
@@ -306,6 +336,7 @@ async function onShutdown(): Promise<void> {
   uninstallAllFloatingBots();
   for (const win of Zotero.getMainWindows()) {
     removeFloatingBotMenu(win);
+    removeResearchMenu(win);
     uninstallWebAINewWindowHandler(win);
     unloadStylesheet(win);
   }
@@ -353,6 +384,18 @@ function onBotEditorEvent(type: string, data: { [key: string]: any }) {
   }
 }
 
+/** The Research Studio window, addon/content/researchStudio.xhtml. */
+function onResearchEvent(type: string, data: { [key: string]: any }) {
+  if (!data.window) {
+    return;
+  }
+  if (type === "load") {
+    registerResearchStudioWindow(data.window as Window);
+  } else if (type === "unload") {
+    unregisterResearchStudioWindow(data.window as Window);
+  }
+}
+
 export default {
   onStartup,
   onShutdown,
@@ -361,4 +404,5 @@ export default {
   onNotify,
   onPrefsEvent,
   onBotEditorEvent,
+  onResearchEvent,
 };

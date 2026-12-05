@@ -1,0 +1,158 @@
+// Opening and closing the Research Studio window, and the one menu entry that
+// gets you there.
+//
+// The whole of the multi-agent surface lives behind this: a separate window,
+// opened with openDialog the way the bot's character editor is
+// (botCharacterEditor.ts), resizable and large. Nothing is added to the
+// Paperly AI column, the Conversation view or the item pane -- the running
+// layout is left exactly as it is (ADR-0007, docs/RESEARCH-STUDIO.md).
+
+import React from "react";
+
+import { config } from "../../package.json";
+import { bindReactDomGlobals } from "../utils/reactGlobals";
+import { isChineseLocale } from "../utils/locale";
+import { getSidebarTheme, isDarkTheme } from "../ui/theme";
+import { ResearchStudio } from "../ui/research/ResearchStudio";
+import { refreshResearchCli } from "./research/researchService";
+
+const STUDIO_URL = `chrome://${config.addonRef}/content/researchStudio.xhtml`;
+const MENU_ITEM_ID = "zotero-webai-research-menuitem";
+const ROOT_ID = "paperly-research-root";
+const STYLESHEET_LINK_ID = "zotero-webai-research-stylesheet";
+
+interface StudioState {
+  window: Window;
+  root: { render(node: React.ReactNode): void; unmount(): void } | null;
+}
+
+/** One studio window per application; a second request focuses the first. */
+let state: StudioState | null = null;
+let reactDomClientPromise: Promise<typeof import("react-dom/client")> | null = null;
+
+function getReactDomClient(win: Window) {
+  if (!reactDomClientPromise) {
+    bindReactDomGlobals(win);
+    reactDomClientPromise = import("react-dom/client");
+  }
+  return reactDomClientPromise;
+}
+
+/**
+ * The window is a dialog of its own, so the plugin's stylesheet is not in it;
+ * `.paperly-research` lives in the same file as every other Paperly rule, and
+ * this is the <link> that brings it in.
+ */
+function loadStylesheet(win: Window): void {
+  const doc = win.document;
+  if (doc.getElementById(STYLESHEET_LINK_ID)) {
+    return;
+  }
+  const link = doc.createElementNS("http://www.w3.org/1999/xhtml", "link") as HTMLLinkElement;
+  link.id = STYLESHEET_LINK_ID;
+  link.rel = "stylesheet";
+  link.href = `chrome://${config.addonRef}/content/styles.css`;
+  (doc.documentElement || doc.body)?.appendChild(link);
+}
+
+/** Opens the studio, or focuses the one already open. */
+export function openResearchStudio(opener: Window): void {
+  if (state && !state.window.closed) {
+    state.window.focus();
+    return;
+  }
+  // Modeless and resizable: a flow runs for minutes, and the user keeps
+  // working in the library while it does.
+  opener.openDialog(STUDIO_URL, "", "chrome,centerscreen,resizable=yes,dialog=no,all", {});
+}
+
+/** Called back from the window's own onload, through hooks.onResearchEvent. */
+export function registerResearchStudioWindow(win: Window): void {
+  loadStylesheet(win);
+  const mount = win.document.getElementById(ROOT_ID);
+  if (!mount) {
+    Zotero.debug("Paperly Research Studio: the window has no root to render into");
+    return;
+  }
+  state = { window: win, root: null };
+  const current = state;
+  void (async () => {
+    try {
+      const { createRoot } = await getReactDomClient(win);
+      if (current.window.closed) {
+        return;
+      }
+      const root = createRoot(mount);
+      current.root = root;
+      // createElement, not a direct call: a called function component runs
+      // its hooks outside any render and React throws.
+      root.render(
+        React.createElement(ResearchStudio, {
+          theme: getSidebarTheme(win),
+          isDark: isDarkTheme(win),
+          isZh: isChineseLocale(),
+          onClose: () => current.window.close(),
+        }),
+      );
+      refreshResearchCli();
+    } catch (error) {
+      Zotero.logError(error as Error);
+    }
+  })();
+}
+
+/** Called back from the window's own onunload. */
+export function unregisterResearchStudioWindow(win: Window): void {
+  if (!state || state.window !== win) {
+    return;
+  }
+  try {
+    state.root?.unmount();
+  } catch (error) {
+    Zotero.logError(error as Error);
+  }
+  state = null;
+}
+
+/** Closes the studio, if it is open. Used on window unload and on shutdown. */
+export function closeResearchStudio(): void {
+  const open = state;
+  if (!open) {
+    return;
+  }
+  try {
+    open.root?.unmount();
+  } catch {
+    // The window may already be tearing down.
+  }
+  state = null;
+  if (!open.window.closed) {
+    open.window.close();
+  }
+}
+
+export function registerResearchMenu(win: Window): void {
+  const doc = win.document;
+  if (doc.getElementById(MENU_ITEM_ID)) {
+    return;
+  }
+  const popup = doc.getElementById("menu_viewPopup");
+  if (!popup) {
+    return;
+  }
+  const makeXUL = (tag: string) =>
+    (doc as Document & { createXULElement?: (t: string) => Element }).createXULElement?.(tag) ??
+    doc.createElement(tag);
+
+  const item = makeXUL("menuitem") as HTMLElement;
+  item.id = MENU_ITEM_ID;
+  item.setAttribute("label", "Paperly Research Studio");
+  item.addEventListener("command", () => {
+    openResearchStudio(win);
+  });
+  popup.appendChild(item);
+}
+
+export function removeResearchMenu(win: Window): void {
+  win.document.getElementById(MENU_ITEM_ID)?.remove();
+}

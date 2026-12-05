@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!--
+  Paperly Research Studio: the coordinator window. A surface of its own, so
+  nothing in it shares a layout with the Paperly AI column or the Conversation
+  view. Everything inside is built by src/modules/researchWindow.ts and
+  src/ui/research/ResearchStudio.tsx; this is only the window.
+-->
+<window
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  xmlns:html="http://www.w3.org/1999/xhtml"
+  id="paperly-research-studio"
+  title="Paperly Research Studio"
+  width="1180"
+  height="760"
+  persist="screenX screenY width height"
+  onload="Zotero.ZoteroWebAI.hooks.onResearchEvent('load', { window })"
+  onunload="Zotero.ZoteroWebAI.hooks.onResearchEvent('unload', { window })"
+>
+  <script src="chrome://zotero/content/include.js" />
+  <html:div id="paperly-research-root" />
+</window>

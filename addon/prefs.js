@@ -56,3 +56,20 @@ pref("extensions.zotero.zotero-webai.agent.claudePath", "");
 pref("extensions.zotero.zotero-webai.agent.codexPath", "");
 // The local endpoint's secret; generated on first use.
 pref("extensions.zotero.zotero-webai.agent.token", "");
+
+// Paperly Research Studio: the second agent surface (a coordinator plus
+// research subagents, in its own window). Its own sub-namespace, so none of
+// the Paperly Agent prefs above change meaning.
+pref("extensions.zotero.zotero-webai.agent.research.enabled", true);
+// The research endpoints' secret; generated on first use, separate from
+// agent.token because the two surfaces give their token to different children.
+pref("extensions.zotero.zotero-webai.agent.research.token", "");
+// Semantic Scholar's shared pool is throttled to the point of uselessness;
+// a key of the user's own makes the citation flows work.
+pref("extensions.zotero.zotero-webai.agent.research.s2ApiKey", "");
+// Soft ceilings, shown in the studio and enforced by the coordinator.
+pref("extensions.zotero.zotero-webai.agent.research.budgetTokensK", 400);
+pref("extensions.zotero.zotero-webai.agent.research.budgetDigestPapers", 40);
+pref("extensions.zotero.zotero-webai.agent.research.budgetCouncilIdeas", 3);
+// Which project the studio opens on.
+pref("extensions.zotero.zotero-webai.agent.research.projectId", "");

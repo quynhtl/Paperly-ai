@@ -48,6 +48,13 @@ declare namespace _ZoteroTypes {
       "agent.claudePath": string;
       "agent.codexPath": string;
       "agent.token": string;
+      "agent.research.enabled": boolean;
+      "agent.research.token": string;
+      "agent.research.s2ApiKey": string;
+      "agent.research.budgetTokensK": number;
+      "agent.research.budgetDigestPapers": number;
+      "agent.research.budgetCouncilIdeas": number;
+      "agent.research.projectId": string;
     };
   }
 }

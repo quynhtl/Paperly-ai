@@ -1796,3 +1796,230 @@
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
+
+/* --------------------------------------------- Paperly Research Studio --
+   The coordinator window (src/ui/research/ResearchStudio.tsx). Its own
+   section: colours come in as --pr-* variables set from the panel theme on
+   the root, and every rule is scoped under .paperly-research, so the agent
+   chat's .paperly-agent rules and the panel's .zotero-webai-* rules above are
+   untouched. */
+.paperly-research {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  background: var(--pr-bg);
+  color: var(--pr-text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+.paperly-research *,
+.paperly-research *::before,
+.paperly-research *::after {
+  box-sizing: border-box;
+}
+.paperly-research button {
+  font: inherit;
+}
+
+.paperly-research .pr-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--pr-border);
+}
+.paperly-research .pr-top-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.paperly-research .pr-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.paperly-research .pr-subtitle {
+  margin: 3px 0 0;
+  color: var(--pr-muted);
+}
+
+.paperly-research .pr-button {
+  padding: 5px 12px;
+  border: 1px solid var(--pr-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pr-text);
+  cursor: pointer;
+}
+.paperly-research .pr-button:hover {
+  background: var(--pr-hover);
+}
+.paperly-research .pr-button:active {
+  background: var(--pr-active);
+}
+.paperly-research .pr-button:focus-visible {
+  outline: 2px solid var(--pr-focus);
+  outline-offset: 1px;
+}
+.paperly-research .pr-button--primary {
+  border-color: transparent;
+  background: var(--pr-accent);
+  color: #fff;
+}
+
+.paperly-research .pr-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.paperly-research .pr-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 232px;
+  min-height: 0;
+  padding: 14px 12px;
+  border-right: 1px solid var(--pr-border);
+  background: var(--pr-panel);
+  overflow-y: auto;
+}
+.paperly-research .pr-side-label {
+  color: var(--pr-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.paperly-research .pr-side-value {
+  margin-bottom: 10px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.paperly-research .pr-flows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.paperly-research .pr-flow {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pr-text);
+  cursor: pointer;
+  text-align: left;
+}
+.paperly-research .pr-flow:hover {
+  background: var(--pr-hover);
+}
+.paperly-research .pr-flow--on {
+  background: var(--pr-accent-soft);
+  font-weight: 600;
+}
+
+.paperly-research .pr-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 18px 18px;
+  overflow-y: auto;
+}
+.paperly-research .pr-main::-webkit-scrollbar {
+  width: 10px;
+}
+.paperly-research .pr-main::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--pr-scroll-thumb);
+}
+
+.paperly-research .pr-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border: 1px solid var(--pr-border);
+  border-radius: 10px;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-banner--ok {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.paperly-research .pr-banner--warn {
+  border-color: var(--pr-warn-border);
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-text);
+}
+.paperly-research .pr-banner--error {
+  border-color: var(--pr-error-border);
+  background: var(--pr-error-bg);
+  color: var(--pr-error-text);
+}
+.paperly-research .pr-banner-help {
+  color: inherit;
+  opacity: 0.85;
+}
+.paperly-research .pr-banner .pr-button {
+  align-self: flex-start;
+}
+.paperly-research .pr-code {
+  display: block;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--pr-code-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.paperly-research .pr-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--pr-muted);
+}
+.paperly-research .pr-dot--ok {
+  background: var(--pr-ok);
+}
+.paperly-research .pr-dot--bad {
+  background: var(--pr-bad);
+}
+
+.paperly-research .pr-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.paperly-research .pr-run-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.paperly-research .pr-run-hint {
+  margin: 0;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-empty {
+  margin-top: 6px;
+  padding: 18px;
+  border: 1px dashed var(--pr-border);
+  border-radius: 12px;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-empty strong {
+  color: var(--pr-text);
+}
+.paperly-research .pr-empty p {
+  margin: 6px 0 0;
+  max-width: 62ch;
+}

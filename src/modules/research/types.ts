@@ -1,0 +1,320 @@
+// Shapes shared by Research Studio's service, runner, MCP servers and window.
+//
+// Paperly Research Studio is the second, separate agent surface: a Coordinator
+// running in the user's own `claude` with subagents of its own, a research
+// state of its own, and a window of its own. It shares nothing mutable with
+// Paperly Agent (src/modules/agent/**), which stays a single-turn reader chat.
+//
+// Kept free of runtime code so the pure modules (researchStateTools,
+// scholarSearchTools, coordinatorStream) can import it with `import type` and
+// still run under plain Node for their tests. Only erasable TypeScript here:
+// no enum, no namespace, no parameter properties.
+
+/* ------------------------------------------------------------------ flows */
+
+/** One flow = one `claude -p "/<command>"` run. The ids are the command names. */
+export type FlowId =
+  | "new-project"
+  | "daily-digest"
+  | "weekly-citations"
+  | "conference-sweep"
+  | "related-work"
+  | "ideate"
+  | "experiment"
+  | "draft";
+
+export const FLOW_IDS: FlowId[] = [
+  "new-project",
+  "daily-digest",
+  "weekly-citations",
+  "conference-sweep",
+  "related-work",
+  "ideate",
+  "experiment",
+  "draft",
+];
+
+/* ----------------------------------------------------------------- state */
+
+export type ClaimStatus = "proposed" | "verified" | "flagged";
+export type IdeaStatus = "proposed" | "chosen" | "dead";
+export type ExperimentStatus = "planned" | "running" | "done" | "failed";
+export type PaperSource = "arxiv" | "s2" | "openreview" | "hf" | "library" | "manual";
+
+export interface ProjectBudget {
+  /** Soft ceiling per flow, in thousands of tokens; 0 means no ceiling. */
+  tokensPerFlowK: number;
+  /** How many papers one digest may score. */
+  digestPapers: number;
+  /** How many ideas the debate council is run for. */
+  councilIdeas: number;
+}
+
+export interface ProjectScope {
+  /** What the project is about, in the user's own words. */
+  question: string;
+  include: string[];
+  exclude: string[];
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  question: string;
+  scope: ProjectScope;
+  budget: ProjectBudget;
+  createdAt: number;
+  /** What each flow did last, by flow id. */
+  lastRun: Record<string, { at: number; summary: string }>;
+}
+
+export interface WatchProfile {
+  projectId: string;
+  keywords: string[];
+  arxivCategories: string[];
+  seedPapers: string[];
+  corePapers: string[];
+  followedAuthors: string[];
+  venues: string[];
+  lastDaily: number | null;
+  lastWeekly: number | null;
+}
+
+export interface PaperRecord {
+  id: string;
+  projectId: string;
+  source: PaperSource;
+  sourceId: string;
+  title: string;
+  authors: string[];
+  venue: string;
+  year: number | null;
+  /** 1 once the user approved adding it to the Paperly library. */
+  addedToLibrary: number;
+  url: string;
+}
+
+export interface KeynoteRecord {
+  id: string;
+  paperId: string;
+  contributions: string;
+  method: string;
+  experiments: string;
+  assumptions: string;
+  limitations: string;
+  pages: number[];
+}
+
+export interface ClaimRecord {
+  id: string;
+  projectId: string;
+  text: string;
+  status: ClaimStatus;
+  section: string;
+}
+
+export interface EvidenceRecord {
+  id: string;
+  claimId: string;
+  paperId: string;
+  quote: string;
+  page: number | null;
+  locator: string;
+}
+
+export interface GapRecord {
+  id: string;
+  projectId: string;
+  text: string;
+  evidence: string[];
+  confidence: number;
+}
+
+export interface IdeaRecord {
+  id: string;
+  projectId: string;
+  text: string;
+  status: IdeaStatus;
+  createdAt: number;
+}
+
+export interface DeadEndRecord {
+  id: string;
+  projectId: string;
+  ideaId: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface CandidateRecord {
+  id: string;
+  projectId: string;
+  paperId: string;
+  score: number;
+  relevance: number;
+  quality: number;
+  signal: number;
+  reason: string;
+  /** "preprint", "accepted@ICLR 2027", "oral@NeurIPS 2026"… */
+  label: string;
+  runAt: number;
+}
+
+/** A digest row as the window draws it: the candidate with its paper. */
+export interface DigestEntry {
+  candidate: CandidateRecord;
+  paper: PaperRecord;
+  /** The user's own verdict, when they have given one. */
+  kept: boolean | null;
+}
+
+export interface ForumPost {
+  id: string;
+  projectId: string;
+  ideaId: string;
+  round: number;
+  role: string;
+  body: string;
+  evidence: string[];
+  at: number;
+}
+
+export interface ExperimentRecord {
+  id: string;
+  projectId: string;
+  ideaId: string;
+  config: Record<string, unknown>;
+  seed: number;
+  metric: Record<string, unknown>;
+  tracePath: string;
+  status: ExperimentStatus;
+}
+
+export interface DecisionRecord {
+  id: string;
+  projectId: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  decidedBy: "user" | "coordinator";
+  decidedAt: number;
+}
+
+/* -------------------------------------------------------------- approvals */
+
+/**
+ * What a Coordinator may ask the user for. Everything that reaches outside the
+ * research state is on this list; nothing on it happens without a click.
+ */
+export type ApprovalKind =
+  | "scope"
+  | "budget"
+  | "add_to_library"
+  | "add_note"
+  | "choose_idea"
+  | "run_experiment"
+  | "write_file"
+  | "submit";
+
+export const APPROVAL_KINDS: ApprovalKind[] = [
+  "scope",
+  "budget",
+  "add_to_library",
+  "add_note",
+  "choose_idea",
+  "run_experiment",
+  "write_file",
+  "submit",
+];
+
+export type ApprovalStatus = "pending" | "allowed" | "denied" | "expired" | "queued";
+
+export interface ApprovalRequest {
+  id: string;
+  projectId: string;
+  /** The flow run this belongs to, or null for a queued, unattended one. */
+  turnId: string | null;
+  kind: ApprovalKind;
+  title: string;
+  /** What the Coordinator wants to do, in the user's language, as markdown. */
+  detail: string;
+  payload: Record<string, unknown>;
+  status: ApprovalStatus;
+  askedAt: number;
+  /** What the user chose to change before allowing, when the card offers it. */
+  answer?: Record<string, unknown>;
+}
+
+export type ApprovalAnswer = "allowed" | "denied" | "expired" | "no_turn" | "queued";
+
+/* ----------------------------------------------------------------- stages */
+
+/** A Coordinator subagent run, as the window draws it. */
+export interface StageRun {
+  /** The CLI's own task id. */
+  id: string;
+  toolUseId: string;
+  agent: string;
+  description: string;
+  status: "running" | "done" | "failed" | "stopped";
+  startedAt: number;
+  endedAt?: number;
+  summary?: string;
+  tokens?: number;
+  toolCalls?: number;
+}
+
+/** A tool the Coordinator itself called, outside any subagent. */
+export interface FlowTool {
+  id: string;
+  name: string;
+  input?: Record<string, unknown>;
+  status: "running" | "ok" | "error";
+  output?: string;
+}
+
+export type FlowStatus = "idle" | "running" | "done" | "stopped" | "error";
+
+export interface FlowRun {
+  id: string;
+  projectId: string;
+  flow: FlowId;
+  argument: string;
+  status: FlowStatus;
+  startedAt: number;
+  endedAt?: number;
+  sessionId?: string;
+  /** The Coordinator's own narration, newest last. */
+  text: string;
+  stages: StageRun[];
+  tools: FlowTool[];
+  approvals: ApprovalRequest[];
+  notices: string[];
+  error?: { kind: string; message: string };
+  tokens?: { input: number; output: number };
+  costUsd?: number;
+}
+
+/* --------------------------------------------------------------- snapshot */
+
+/** Everything the window draws, rebuilt on every change. */
+export interface ResearchSnapshot {
+  ready: boolean
+  projects: ProjectRecord[];
+  projectId: string | null;
+  watch: WatchProfile | null;
+  run: FlowRun | null;
+  digest: DigestEntry[];
+  /** Approvals waiting with no flow attached (an unattended scheduler run). */
+  queued: ApprovalRequest[];
+  cli: {
+    checking: boolean;
+    installed: boolean;
+    signedIn: boolean | null;
+    version: string | null;
+    method?: string;
+    plan?: string;
+    problem?: string;
+  };
+  /** A failure the window should say out loud rather than swallow. */
+  problem: string | null;
+}
