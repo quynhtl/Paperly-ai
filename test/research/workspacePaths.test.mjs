@@ -29,6 +29,15 @@ test("the manifest and the version stamp are not copied out", () => {
   assert.equal(workspaceTarget(VERSION_FILE), null);
 });
 
+// The scaffold's asset glob only matches a name holding a dot. Called
+// MANIFEST, the file built fine and was simply absent from the .xpi, so the
+// first flow in the real app would have found no templates at all.
+test("both bundled names have an extension, or they never reach the .xpi", () => {
+  for (const name of [MANIFEST, VERSION_FILE]) {
+    assert.ok(/\.[a-z]+$/.test(name), `${name} needs an extension`);
+  }
+});
+
 test("nothing can climb out of the workspace", () => {
   for (const path of [
     "../../.claude/settings.json",

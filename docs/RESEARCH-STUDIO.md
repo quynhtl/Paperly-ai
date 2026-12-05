@@ -208,10 +208,13 @@ Decided without asking, as the task asked; each is cheap to change.
    list a directory inside its own `.xpi`, so `materializeWorkspace()` cannot
    discover the 25 template files it has to copy out.
    `scripts/scaffold-build.mjs` therefore walks `addon/research-workspace/` and
-   writes a `MANIFEST` of relative paths next to them (git-ignored, generated;
-   the build fails if it comes out empty), and the copy reads that. This
-   follows the KaTeX step already in that script, which exists for the same
-   reason.
+   writes a `MANIFEST.txt` of relative paths next to them (git-ignored,
+   generated; the build fails if it comes out empty), and the copy reads that.
+   This follows the KaTeX step already in that script, which exists for the
+   same reason. The `.txt` is not decoration: the scaffold's asset glob is
+   `addon/**` + `/*.*`, so a file called `MANIFEST` built without complaint and
+   was simply absent from the .xpi — checked with `unzip -l`, and a test now
+   asserts both names carry an extension.
 8. **The workspace carries no `.mcp.json` and no `.claude/settings.json`.**
    Servers arrive through `--mcp-config` so the file holding the tokens can be
    0600 and short-lived, and hooks are never written at all.

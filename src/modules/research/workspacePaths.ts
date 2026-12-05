@@ -7,10 +7,16 @@
 
 /** The bundle folder the templates live in, under the add-on's root URI. */
 export const TEMPLATE_FOLDER = "research-workspace";
-/** Written by scripts/scaffold-build.mjs: one relative path per line. */
-export const MANIFEST = "MANIFEST";
-export const VERSION_FILE = "VERSION";
-/** The copy's stamp, compared with the template's VERSION. */
+/**
+ * Written by scripts/scaffold-build.mjs: one relative path per line.
+ *
+ * Both names end in `.txt` because the scaffold's asset glob only matches a
+ * file whose name holds a dot: a file with no extension never reaches the
+ * .xpi, and a manifest that is missing at run time means no workspace at all.
+ */
+export const MANIFEST = "MANIFEST.txt";
+export const VERSION_FILE = "VERSION.txt";
+/** The copy's stamp, compared with the template's VERSION.txt. */
 export const STAMP = ".paperly-workspace-version";
 
 /**

@@ -22,7 +22,9 @@ for (const font of readdirSync(join(katexDist, "fonts"))) {
 // agents, commands, skills) ship as they are -- the scaffold already copies
 // addon/**/*.* -- but nothing inside a .xpi can list a folder, so the plugin
 // cannot discover them at run time. This writes the list it reads instead:
-// MANIFEST, one relative path per line. Git-ignored, like addon/content/katex.
+// MANIFEST.txt, one relative path per line. Git-ignored, like
+// addon/content/katex. The .txt matters: the asset glob is addon/**/*.*, so a
+// file without an extension would never reach the .xpi.
 const workspaceRoot = join(root, "addon", "research-workspace");
 if (existsSync(workspaceRoot)) {
   const walk = (folder) =>
@@ -34,14 +36,14 @@ if (existsSync(workspaceRoot)) {
           return walk(path);
         }
         const rel = relative(workspaceRoot, path).split(sep).join("/");
-        return rel === "MANIFEST" || name === ".DS_Store" ? [] : [rel];
+        return rel === "MANIFEST.txt" || name === ".DS_Store" ? [] : [rel];
       });
   const files = walk(workspaceRoot);
   if (!files.length) {
     throw new Error("addon/research-workspace holds no files: the coordinator would start with no prompts.");
   }
   writeFileSync(
-    join(workspaceRoot, "MANIFEST"),
+    join(workspaceRoot, "MANIFEST.txt"),
     `# Written by scripts/scaffold-build.mjs. Read at run time by\n# src/modules/research/workspace.ts, which cannot list a folder inside a .xpi.\n${files.join("\n")}\n`,
   );
   console.log(`   \u2192 Listing ${files.length} coordinator template${files.length === 1 ? "" : "s"}`);

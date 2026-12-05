@@ -23,7 +23,7 @@ addonStartup.json.lz4
 # Build and temp output
 addon/content/katex/
 # Written by scripts/scaffold-build.mjs from the files beside it.
-addon/research-workspace/MANIFEST
+addon/research-workspace/MANIFEST.txt
 dist/
 coverage/
 *.xpi
