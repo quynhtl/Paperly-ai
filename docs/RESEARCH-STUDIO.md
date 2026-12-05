@@ -148,6 +148,18 @@ What it verified, with exit code 0 each time:
   core paper ID returns unrelated recommendations, and Semantic Scholar refused
   a lookup with HTTP 429 for want of a key) rather than presenting three weak
   rows as a find.
+- **`/related-work retrieval-augmented reading`** — two `reader`s in parallel
+  filled the missing keynotes, one `synthesizer` wrote a ~280-word section and
+  proposed eight claims, two `citation-verifier` batches in parallel verified
+  all eight against the pages, the section was stored under `record_decision`,
+  and no gate was asked for because nothing was saved outside the state.
+  248763 in / 3885 out / $0.53 over five subagent stages.
+- **`/ideate`** — one `gap-analyst` filed four gaps (0.70 down to 0.45), one
+  `ideator` wrote five ideas each naming its gap, one `critic` ran the council
+  over the top two (43 tool calls, forum posts and Elo updates per round), the
+  `choose_idea` gate blocked until answered, the champion went into
+  `record_decision` and that idea's status became `chosen`. 314339 in /
+  4910 out / $1.23 -- the council is the expensive flow, as the plan said.
 
 ## Safety
 
@@ -234,6 +246,33 @@ In the app:
    unchanged — the studio adds one menu entry and nothing else.
 3. Closing the window, then closing the library window, leaves no child process
    and no menu entry behind.
+
+### What that check found, on the dev profile
+
+Run by a throwaway bootstrap plugin that calls the menu item's own command, so
+no keystroke went anywhere near the window. The menu entry sits in
+`menu_viewPopup` labelled "Paperly Research Studio"; the AI column, its menu
+entry, the bot's menu entry and the item tree's five columns were all still
+there; the window opened at 1180×788 with its stylesheet linked, the eight
+flows listed and the banner reading "Claude Code 2.1.321 ready on max"; it
+closed from its own button and opened again.
+
+Two things only the real window showed:
+
+- **The root did not fill the window.** `.paperly-research` has `height: 100%`,
+  but its mount point in `researchStudio.xhtml` had no height of its own, so
+  the bottom fifth of a dark panel was a band of white. `#paperly-research-root`
+  is now a flex child that fills.
+- **A disabled button looked like a working one.** Run is disabled until a
+  project is picked, and there was no `:disabled` rule at all.
+
+The endpoints were then called from outside, against the running app:
+`/paperly/research-state` and `/paperly/scholar-search` answer 401 without the
+token and 401 with a wrong one, a path nobody registered answers 404, and with
+the profile's token they list 37 and 7 tools. `create_project` followed by
+`list_projects` went through the real SQLite store, which the app created at
+`<profile>/paperly-research/state.sqlite`. Quitting left no `claude` process
+behind.
 
 ## TODO
 

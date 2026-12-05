@@ -1803,6 +1803,18 @@
    the root, and every rule is scoped under .paperly-research, so the agent
    chat's .paperly-agent rules and the panel's .zotero-webai-* rules above are
    untouched. */
+/* The mount point in researchStudio.xhtml. Without a height of its own the
+   root's `height: 100%` resolves against an auto-height parent, and the window
+   shows a band of its own background under the content -- white, under a dark
+   panel. */
+#paperly-research-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
 .paperly-research {
   box-sizing: border-box;
   display: flex;
@@ -1855,11 +1867,17 @@
   color: var(--pr-text);
   cursor: pointer;
 }
-.paperly-research .pr-button:hover {
+.paperly-research .pr-button:hover:not(:disabled) {
   background: var(--pr-hover);
 }
-.paperly-research .pr-button:active {
+.paperly-research .pr-button:active:not(:disabled) {
   background: var(--pr-active);
+}
+/* Run is disabled until a project is picked and the CLI answers. Without this
+   it looked exactly like a button that works. */
+.paperly-research .pr-button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .paperly-research .pr-button:focus-visible {
   outline: 2px solid var(--pr-focus);

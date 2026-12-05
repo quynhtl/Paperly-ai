@@ -630,6 +630,41 @@ Switch reader → library → reader a few times. The tab strip must never shift
 re-lay out, and the button must hide and show without moving the tabs. If the
 tabs jump, the button is back inside `#tab-bar-container`.
 
+### Paperly Research Studio
+
+The studio is a window of its own, so this checks it opens, leaves everything
+else alone, and that its two MCP endpoints answer only with the right token.
+
+1. `View > Paperly Research Studio`. The window opens at 1180×760 and the
+   banner reads the Claude Code version and plan. Run and Create are dimmed
+   until a project exists.
+2. The library window behind it is untouched: the Paperly AI column, its View
+   entry, the bot's View entry and the item-list columns are all as they were.
+3. Close it from its own Close button, open it again, close it. No second
+   window, and the menu entry stays.
+4. With the app still running, the endpoints answer on the local server:
+
+   ```bash
+   # 401 without the token, 404 for a path nobody registered
+   curl -s -o /dev/null -w "%{http_code}\n" -X POST \
+     http://127.0.0.1:23119/paperly/research-state \
+     -H "Content-Type: application/json" \
+     --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+
+   # With it: 37 tools from research_state, 7 from scholar_search. The token is
+   # extensions.zotero.zotero-webai.agent.research.token in the profile's prefs.
+   curl -s -X POST http://127.0.0.1:23119/paperly/research-state \
+     -H "Content-Type: application/json" -H "X-Paperly-Token: $TOKEN" \
+     --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+
+5. Quit the app. No `claude` process is left behind, and
+   `<profile>/paperly-research/state.sqlite` is the only file the studio wrote.
+
+A flow itself costs real tokens on the user's own account; run one only when
+the change touches the runner, and prefer the out-of-app harness described in
+`RESEARCH-STUDIO.md` for that.
+
 ## Debugging
 
 Zotero launches with `-jsconsole`; errors appear there. The launcher also writes
