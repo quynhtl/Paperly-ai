@@ -527,8 +527,12 @@ async function arxivQuery(args: Record<string, unknown>, deps: ScholarDependenci
   }
   // Asking for more than the limit leaves room for the `since` cut below.
   const wanted = Math.min(100, sinceAt ? limit * 2 : limit);
+  // https, not http: arXiv answers plain http with a 301 to exactly this URL
+  // over TLS, so every query was paying for a redirect, and a cross-scheme
+  // redirect is one more thing that can go wrong inside Gecko between Paperly
+  // and an answer.
   const url =
-    "http://export.arxiv.org/api/query?search_query=" +
+    "https://export.arxiv.org/api/query?search_query=" +
     encodeURIComponent(searchQuery(categories, keywords)) +
     `&start=0&max_results=${wanted}&sortBy=submittedDate&sortOrder=descending`;
 
@@ -832,6 +836,56 @@ function decisionOf(note: Record<string, unknown>): string {
   return "";
 }
 
+/**
+ * What to say when OpenReview refuses, which is not always the same thing.
+ *
+ * The message used to read "Check the venue id (it looks like
+ * ICLR.cc/2026/Conference) and try again" for every failure. OpenReview put a
+ * challenge in front of anonymous reads of /notes, and a scout spent two runs
+ * on that sentence: it checked the id, found it well formed, tried again,
+ * reported the id as the likely problem. The id was fine. Measured from this
+ * machine on 2026-12-06: /notes answers 403 ChallengeRequiredError for every
+ * venue on both api.openreview.net and api2.openreview.net, while /groups on
+ * the same host answers 200, and the rate-limit headers show 175 of 180
+ * requests left -- so it is neither the id nor throttling.
+ *
+ * A wrong id is a real failure too, and OpenReview reports that as an empty
+ * list rather than an error, so the advice only belongs on a status that could
+ * actually mean it.
+ */
+export function openreviewFailure(status: number, body: string, venueId: string): string {
+  let name = "";
+  let challengeUrl = "";
+  try {
+    const parsed = JSON.parse(body) as { name?: unknown; details?: { challengeUrl?: unknown } };
+    name = typeof parsed.name === "string" ? parsed.name : "";
+    const url = parsed.details?.challengeUrl;
+    challengeUrl = typeof url === "string" ? url : "";
+  } catch {
+    // Not JSON: fall through to the status-only wording.
+  }
+
+  if (name === "ChallengeRequiredError" || (status === 403 && /challenge/i.test(body))) {
+    return (
+      "OpenReview is asking for a challenge that only a person in a browser can answer, so it will not serve this " +
+      `request. The venue id "${venueId}" is not the problem, and neither is the rate limit: every venue gets the same ` +
+      "answer. Nothing can be swept from OpenReview until that changes" +
+      (challengeUrl ? `; the challenge is at ${challengeUrl}` : "") +
+      ". Report this and move on -- do not retry, and do not sweep a different venue instead."
+    );
+  }
+  if (status === 0) {
+    return `OpenReview could not be reached at all (${collapse(body).slice(0, 200)}). Report it and move on.`;
+  }
+  if (status === 429) {
+    return "OpenReview is rate-limiting this machine. Report it and move on; another request now will not work either.";
+  }
+  if (status === 404) {
+    return `OpenReview has no venue "${venueId}". Venue ids look like ICLR.cc/2026/Conference; check the year and try once more.`;
+  }
+  return `OpenReview answered HTTP ${status} for venue "${venueId}". Report the status and move on.`;
+}
+
 async function openreviewVenue(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
   const venueId = String(args.venueId || "").trim();
   const limit = toLimit(args.limit, 50, 200);
@@ -840,10 +894,7 @@ async function openreviewVenue(args: Record<string, unknown>, deps: ScholarDepen
     (args.withReplies ? "&details=replies" : "");
   const answer = await deps.fetchText(url, { Accept: "application/json" });
   if (answer.status < 200 || answer.status >= 300) {
-    return {
-      text: `OpenReview answered HTTP ${answer.status} for venue "${venueId}". Check the venue id (it looks like ICLR.cc/2026/Conference) and try again.`,
-      isError: true,
-    };
+    return { text: openreviewFailure(answer.status, answer.text, venueId), isError: true };
   }
   let data: unknown;
   try {

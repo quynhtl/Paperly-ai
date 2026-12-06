@@ -39,7 +39,8 @@ Read the rows back (`get_candidates`) and group them yourself:
 - **corrects or extends** a core result,
 - **uses as a baseline**, and beats or loses to it,
 - **cites in passing** — these go last, or get dropped by the noise gate
-  (`.claude/skills/noise-gate/SKILL.md`).
+  (`.claude/skills/noise-gate/SKILL.md`), with
+  `mcp__research_state__drop_candidate`.
 
 The first group leads the report, however low its score.
 

@@ -491,6 +491,90 @@ Seed papers: bf4c7f94a85d0848 (library, no id the scholar tools take), …
 which at least fails where it can be read, instead of in a 429 three stages
 later. Giving library papers a DOI or arXiv id is a separate piece of work.
 
+### The noise gate had nothing to gate with
+
+`/daily-digest` stage 3 told the coordinator to read the rows back, apply the
+noise gate and "cut the list to `digestPapers` rows". Stage 4 told it to "fix
+the reason or drop the row". Neither was possible: `write_candidates` was the
+only tool that touched a candidate, so a scoring run could only ever grow. Two
+real runs ended by reporting it -- "there's no tool to remove a row", "it is
+off-topic (0.06) and I cannot edit or delete it" -- and a flow file that asks
+for what the tool list forbids teaches a model to improvise, which is the one
+thing this design cannot afford.
+
+`drop_candidate` and `fix_candidate` close it. Both work only on the newest
+scoring run: a candidate is one paper's score in one run, the gate judges the
+run that just happened, and rewriting an older run would make the history lie
+about what was thought then. `fix_candidate` cannot change which paper a row is
+about -- for that, drop it and write it again -- so there is no path from here
+to quietly re-pointing a score at a different paper.
+
+Neither goes through the approval gate, for the same reason nothing else in the
+state does: it is Paperly's own file, and nothing in it reaches the user's
+library.
+
+Still open: a paper's identity. `upsert_paper` keys on (source, source_id), so a
+row written with the wrong `source_id` is a wrong paper, not a wrong field, and
+dropping the candidate leaves the paper behind. A scout hit this on a real run
+and could only report it.
+
+### OpenReview stopped answering, and the error blamed the venue id
+
+A conference sweep failed twice, and both times the scout went looking at the
+venue id, because that is what the message told it to do:
+
+> OpenReview answered HTTP 403 for venue "ICLR.cc/2027/Conference". Check the
+> venue id (it looks like ICLR.cc/2026/Conference) and try again.
+
+The id was fine. Measured from this machine on 2026-12-06:
+
+```
+GET api2.openreview.net/notes?content.venueid=ICLR.cc/2026/Conference  403
+GET  api.openreview.net/notes?content.venueid=ICLR.cc/2026/Conference  403
+GET api2.openreview.net/groups?id=ICLR.cc/2026/Conference              200
+```
+
+```json
+{"name":"ChallengeRequiredError","message":"Challenge verification required",
+ "status":403,"details":{"challengeUrl":"https://openreview.net/challenge?redirect=…"}}
+```
+
+OpenReview has put a human challenge in front of anonymous reads of `/notes`, on
+both API versions, for every venue. The rate-limit headers came back with 175 of
+180 requests left, so it is not throttling either. Nothing in Paperly broke, and
+nothing in Paperly can fix it: the only legitimate way back in is an
+OpenReview account's own token, which would need the user's credentials and a
+decision that has not been made.
+
+What was wrong was the message. One sentence of advice was being given for every
+failure, including the ones it could not possibly explain, and a model that is
+told to check something will check it. `openreviewFailure` now answers each
+status with what it actually means, and the advice to check the id survives only
+on 404 -- the one status where a wrong id is what happened. The challenge case
+says plainly that the id is not the problem, and tells the scout not to retry
+and not to substitute another venue, because both are what a helpful model does
+next.
+
+### arXiv was being called over plain http
+
+Not the cause of anything measured, found while checking why a run reported
+`arXiv answered HTTP 0` twice. arXiv answers plain http with a 301 to the same
+URL over TLS:
+
+```
+HTTP/1.1 301 Moved Permanently
+Location: https://export.arxiv.org/api/query?…
+```
+
+so every query was paying for a redirect, and a cross-scheme redirect is one
+more thing that can go wrong between Paperly and an answer inside Gecko. It is
+`https` now.
+
+Why that run got HTTP 0 is still unknown: arXiv answered 200 from this machine
+minutes later, over both schemes, twice in a row. HTTP 0 is Paperly's own code
+for "no answer at all", and the message it prints names both of the plausible
+causes -- a malformed query and throttling -- without claiming to know which.
+
 ### The coordinator reported on a window it cannot see
 
 Its report ended: "the window still shows all 13 new rows, plus the 29 from this

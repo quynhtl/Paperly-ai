@@ -894,6 +894,57 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       return (await rows(sql, params)).map(candidateFrom);
     },
 
+    /**
+     * The newest run only. A candidate is one paper's score in one scoring run,
+     * and the gate that drops a row is judging the run that just happened; the
+     * older runs are the record of what was thought then, and rewriting those
+     * would make the history lie.
+     */
+    async dropCandidate(projectId: string, paperId: string): Promise<boolean> {
+      const newest = await one(`SELECT MAX(run_at) AS at FROM candidates WHERE project_id=?`, [projectId]);
+      const runAt = newest ? Number(newest.at ?? 0) : 0;
+      if (!runAt) {
+        return false;
+      }
+      const row = await one(`SELECT id FROM candidates WHERE project_id=? AND paper_id=? AND run_at=?`, [
+        projectId,
+        paperId,
+        runAt,
+      ]);
+      if (!row) {
+        return false;
+      }
+      await run(`DELETE FROM candidates WHERE id=?`, [String(row.id)]);
+      return true;
+    },
+
+    async updateCandidate(
+      projectId: string,
+      paperId: string,
+      patch: Partial<Pick<CandidateRecord, "score" | "relevance" | "quality" | "signal" | "reason" | "label">>,
+    ): Promise<CandidateRecord | null> {
+      const newest = await one(`SELECT MAX(run_at) AS at FROM candidates WHERE project_id=?`, [projectId]);
+      const runAt = newest ? Number(newest.at ?? 0) : 0;
+      if (!runAt) {
+        return null;
+      }
+      const row = await one(`SELECT * FROM candidates WHERE project_id=? AND paper_id=? AND run_at=?`, [
+        projectId,
+        paperId,
+        runAt,
+      ]);
+      if (!row) {
+        return null;
+      }
+      const current = candidateFrom(row);
+      const next: CandidateRecord = { ...current, ...patch };
+      await run(
+        `UPDATE candidates SET score=?, relevance=?, quality=?, signal=?, reason=?, label=? WHERE id=?`,
+        [next.score, next.relevance, next.quality, next.signal, next.reason, next.label, next.id],
+      );
+      return next;
+    },
+
     async recordFeedback(projectId: string, paperId: string, kept: boolean): Promise<void> {
       await run(`REPLACE INTO feedback (project_id, paper_id, kept, at) VALUES (?,?,?,?)`, [
         projectId,

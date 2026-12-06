@@ -35,6 +35,9 @@ Read the rows back with `mcp__research_state__get_candidates` and apply
 worth the user's attention, and drop anything flagged a near-duplicate of a
 paper they already have. Then cut the list to `digestPapers` rows.
 
+Dropping is `mcp__research_state__drop_candidate`, one call per paper. It only
+works on the run just written, which is the only run this gate judges.
+
 If fewer than three rows survive, that is the correct digest. Say "three papers
 today" and stop — do not relax the gate to fill the page.
 
@@ -42,8 +45,8 @@ today" and stop — do not relax the gate to fill the page.
 
 The surviving candidates **are** the digest: the window draws them from
 `get_candidates` with their paper, score, components, label and reason. Make
-sure every surviving row has a reason a human can check; if one does not, fix
-the reason or drop the row.
+sure every surviving row has a reason a human can check; if one does not, fix it
+with `mcp__research_state__fix_candidate` or drop the row.
 
 Then `mcp__research_state__set_last_run` for `daily-digest` with the count and
 the top title. The next run reads it.

@@ -148,6 +148,18 @@ export interface ResearchStateStore {
   /* the watching flows */
   writeCandidates(projectId: string, runAt: number, items: CandidateInput[]): Promise<CandidateRecord[]>;
   getCandidates(projectId: string, since?: number): Promise<CandidateRecord[]>;
+  /**
+   * Takes a paper's row out of the newest scoring run, and answers whether
+   * there was one. The noise gate reads the rows back and throws some away; it
+   * had nothing to throw them away with, so a digest could only ever grow.
+   */
+  dropCandidate(projectId: string, paperId: string): Promise<boolean>;
+  /** Corrects a scored row in place. Returns the row as it now stands, or null. */
+  updateCandidate(
+    projectId: string,
+    paperId: string,
+    patch: Partial<Pick<CandidateRecord, "score" | "relevance" | "quality" | "signal" | "reason" | "label">>,
+  ): Promise<CandidateRecord | null>;
   recordFeedback(projectId: string, paperId: string, kept: boolean): Promise<void>;
   /** Source ids of papers the user has dropped: S2's negative examples. */
   getNegativeIds(projectId: string): Promise<string[]>;

@@ -84,6 +84,19 @@ function fakeStore(overrides = {}) {
     getEvidence: record("getEvidence", []),
     writeCandidates: record("writeCandidates", []),
     getCandidates: record("getCandidates", []),
+    dropCandidate: record("dropCandidate", true),
+    updateCandidate: record("updateCandidate", {
+      id: "c1",
+      projectId: "p1",
+      paperId: "pa1",
+      score: 0.2,
+      relevance: 0.3,
+      quality: 0.1,
+      signal: 0,
+      reason: "A reason a human can check.",
+      label: "preprint",
+      runAt: 1,
+    }),
     recordFeedback: record("recordFeedback", undefined),
     getNegativeIds: record("getNegativeIds", []),
     getPositiveIds: record("getPositiveIds", []),
@@ -905,4 +918,77 @@ test("the short form still carries what a scout needs to recognise a paper", asy
   });
   const result = await call("get_candidates", {}, inFlow, deps({ store }));
   assert.match(result.text, /pa0 0\.4 — Paper number 0 with a title/);
+});
+
+/* --------------------------- the gate that could only ever add rows */
+
+test("the noise gate can finally take a row out", async () => {
+  const dependencies = deps();
+  const result = await call(
+    "drop_candidate",
+    { paper_id: "pa1", reason: "a near-duplicate of one they already have" },
+    inFlow,
+    dependencies,
+  );
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(
+    dependencies.store.calls.find((entry) => entry[0] === "dropCandidate"),
+    ["dropCandidate", "p1", "pa1"],
+  );
+  // The reason is for the person reading the answer, not another row of state.
+  assert.match(result.text, /near-duplicate/);
+});
+
+test("dropping a row that is not in the newest run says so rather than passing", async () => {
+  const store = fakeStore({ dropCandidate: () => Promise.resolve(false) });
+  const result = await call("drop_candidate", { paper_id: "pa9" }, inFlow, deps({ store }));
+  assert.equal(result.isError, true);
+  assert.match(result.text, /nothing to drop/);
+  assert.match(result.text, /older run cannot be removed/);
+});
+
+test("fix_candidate changes only the fields it was given", async () => {
+  const dependencies = deps();
+  const result = await call(
+    "fix_candidate",
+    { paper_id: "pa1", reason: "Scored from the title alone.", score: 0.2 },
+    inFlow,
+    dependencies,
+  );
+  const [, , , patch] = dependencies.store.calls.find((entry) => entry[0] === "updateCandidate");
+  assert.deepEqual(patch, { score: 0.2, reason: "Scored from the title alone." });
+  assert.match(result.text, /pa1 is now score 0\.2/);
+});
+
+test("fix_candidate with nothing to change is an error, not a silent write", async () => {
+  const dependencies = deps();
+  const result = await call("fix_candidate", { paper_id: "pa1" }, inFlow, dependencies);
+  assert.equal(result.isError, true);
+  assert.ok(!dependencies.store.calls.some((entry) => entry[0] === "updateCandidate"));
+});
+
+test("fix_candidate on a row that is not there is an error", async () => {
+  const store = fakeStore({ updateCandidate: () => Promise.resolve(null) });
+  const result = await call("fix_candidate", { paper_id: "pa9", score: 0.5 }, inFlow, deps({ store }));
+  assert.equal(result.isError, true);
+  assert.match(result.text, /nothing to fix/);
+});
+
+test("a zero is a score, not a missing argument", async () => {
+  // signal: 0 is what an unchecked signal part actually is, and `||` would have
+  // dropped it from the patch.
+  const dependencies = deps();
+  await call("fix_candidate", { paper_id: "pa1", signal: 0 }, inFlow, dependencies);
+  const [, , , patch] = dependencies.store.calls.find((entry) => entry[0] === "updateCandidate");
+  assert.deepEqual(patch, { signal: 0 });
+});
+
+test("both new tools are declared, and neither needs the user's permission", () => {
+  for (const name of ["drop_candidate", "fix_candidate"]) {
+    const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === name);
+    assert.ok(tool, `${name} has to be declared or no model can call it`);
+    assert.equal(checkToolArguments(tool, { paper_id: "pa1" }), null);
+    // Writing Paperly's own state is not a gate: nothing here leaves it.
+    assert.ok(!tool.annotations?.readOnlyHint);
+  }
 });

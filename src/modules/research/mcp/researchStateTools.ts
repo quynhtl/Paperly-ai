@@ -646,6 +646,49 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     annotations: READ_ONLY,
   },
   {
+    name: "drop_candidate",
+    title: "Take a paper out of this digest",
+    description:
+      "Removes one paper's row from the scoring run just written, for the noise gate: a paper that matches the keywords " +
+      "but is not worth the user's attention, a near-duplicate of one they already have, or a row that falls outside " +
+      "digestPapers. Only the newest run can be changed -- older runs are the record of what was thought then. " +
+      "Say why in `reason`; it goes in the answer, not in the state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: PROJECT_ID,
+        paper_id: { type: "string", description: "The paper's id in this state, as get_candidates lists it." },
+        reason: { type: "string", description: "Why it is being dropped, in a few words." },
+      },
+      required: ["paper_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fix_candidate",
+    title: "Correct a scored row",
+    description:
+      "Changes the score, its parts, the label or the reason on a row in the scoring run just written -- for when a " +
+      "reason is not one a human could check, or a score was given on data that turned out to be wrong. Only the fields " +
+      "you pass change, and only the newest run can be changed. This cannot change which paper the row is about: for " +
+      "that, drop the row and write it again.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: PROJECT_ID,
+        paper_id: { type: "string", description: "The paper's id in this state, as get_candidates lists it." },
+        score: { type: "number", description: "The total score, 0 to 1." },
+        relevance: { type: "number", description: "The relevance part, 0 to 1." },
+        quality: { type: "number", description: "The quality part, 0 to 1." },
+        signal: { type: "number", description: "The signal part, 0 to 1." },
+        reason: { type: "string", description: "One sentence a human can check." },
+        label: { type: "string", description: 'Such as "preprint" or "accepted@ICLR 2027".' },
+      },
+      required: ["paper_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "record_feedback",
     title: "Record the user's verdict",
     description:
@@ -1602,6 +1645,55 @@ async function run(
         }),
         empty,
       );
+    }
+
+    case "drop_candidate": {
+      const id = project();
+      const paperId = requiredText(args, "paper_id");
+      const why = optionalText(args, "reason");
+      const gone = await store.dropCandidate(id, paperId);
+      if (!gone) {
+        return {
+          text:
+            `Paper ${paperId} has no row in this project's newest scoring run, so there is nothing to drop. ` +
+            "get_candidates lists what is there; a row from an older run cannot be removed.",
+          isError: true,
+        };
+      }
+      return { text: `Dropped ${paperId} from this digest${why ? `: ${why}` : "."}` };
+    }
+
+    case "fix_candidate": {
+      const id = project();
+      const paperId = requiredText(args, "paper_id");
+      const patch: Record<string, unknown> = {};
+      for (const field of ["score", "relevance", "quality", "signal"] as const) {
+        const value = optionalNumber(args, field);
+        if (value !== undefined) {
+          patch[field] = value;
+        }
+      }
+      for (const field of ["reason", "label"] as const) {
+        const value = optionalText(args, field);
+        if (value !== undefined) {
+          patch[field] = value;
+        }
+      }
+      if (!Object.keys(patch).length) {
+        return { text: "fix_candidate was given nothing to change.", isError: true };
+      }
+      const fixed = await store.updateCandidate(id, paperId, patch);
+      if (!fixed) {
+        return {
+          text:
+            `Paper ${paperId} has no row in this project's newest scoring run, so there is nothing to fix. ` +
+            "get_candidates lists what is there.",
+          isError: true,
+        };
+      }
+      return {
+        text: `${paperId} is now score ${fixed.score} (rel ${fixed.relevance}/qual ${fixed.quality}/sig ${fixed.signal})${fixed.label ? ` [${fixed.label}]` : ""} — ${cap(fixed.reason, 240)}`,
+      };
     }
 
     case "record_feedback": {

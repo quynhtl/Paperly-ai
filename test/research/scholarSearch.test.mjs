@@ -13,6 +13,7 @@ import {
   callScholarSearchTool,
   createScholarSearchHost,
   createThrottle,
+  openreviewFailure,
   parseArxivAtom,
   qualityFromLabel,
   scoreCandidate,
@@ -180,7 +181,8 @@ test("arxiv_query: the URL, the throttle, the since filter", async () => {
   );
   assert.equal(result.isError, undefined);
   const { url, headers } = d.calls[0];
-  assert.ok(url.startsWith("http://export.arxiv.org/api/query?search_query="), url);
+  // https: arXiv 301s plain http to exactly this URL over TLS.
+  assert.ok(url.startsWith("https://export.arxiv.org/api/query?search_query="), url);
   assert.equal(
     decodeURIComponent(/search_query=([^&]*)/.exec(url)[1]),
     '(cat:cs.LG OR cat:cs.CL) AND (all:"speculative decoding")',
@@ -406,6 +408,7 @@ test("openreview_venue reports a bad venue id and a bad body", async () => {
   );
   assert.equal(notFound.isError, true);
   assert.match(notFound.text, /HTTP 400 for venue "ICRL.cc\/2026"/);
+  assert.doesNotMatch(notFound.text, /Check the venue id/);
 
   const garbage = await callScholarSearchTool(
     "openreview_venue",
@@ -571,4 +574,43 @@ test("qualityFromLabel reads an acceptance decision out of a venue label", () =>
   assert.equal(qualityFromLabel("preprint", 0.25), 0.25, "the caller's own preprint score");
   assert.equal(qualityFromLabel("", 2), 1, "which is clamped too");
   assert.equal(qualityFromLabel("Accept (oral)"), 1);
+});
+
+/* ------------------------- what OpenReview's refusal actually means */
+
+const CHALLENGE = JSON.stringify({
+  name: "ChallengeRequiredError",
+  message: "Challenge verification required (2026-12-06-2029659)",
+  status: 403,
+  details: { challengeUrl: "https://openreview.net/challenge?redirect=x" },
+});
+
+test("a challenge is not a wrong venue id, and does not ask to be retried", () => {
+  const text = openreviewFailure(403, CHALLENGE, "ICLR.cc/2027/Conference");
+  assert.match(text, /challenge/i);
+  // The old wording sent a scout chasing the id for two runs. It cannot come back.
+  assert.doesNotMatch(text, /Check the venue id/);
+  assert.match(text, /is not the problem/);
+  assert.match(text, /do not retry/);
+  assert.match(text, /do not sweep a different venue/);
+  assert.match(text, /openreview\.net\/challenge/);
+});
+
+test("a challenge is recognised even when only the body says so", () => {
+  assert.match(openreviewFailure(403, "challenge required", "x"), /challenge/i);
+});
+
+test("the other failures each say their own thing", () => {
+  assert.match(openreviewFailure(0, "connection refused", "x"), /could not be reached/);
+  assert.match(openreviewFailure(429, "", "x"), /rate-limiting/);
+  // 404 is the one status where the id really could be wrong, so that is the
+  // only place the advice to check it belongs.
+  assert.match(openreviewFailure(404, "", "ICRL.cc/2026"), /no venue "ICRL\.cc\/2026"/);
+  assert.match(openreviewFailure(404, "", "x"), /check the year/);
+  assert.match(openreviewFailure(500, "", "x"), /HTTP 500/);
+  assert.doesNotMatch(openreviewFailure(500, "", "x"), /check the year/);
+});
+
+test("a body that is not JSON does not throw on the way to the message", () => {
+  assert.match(openreviewFailure(403, "<html>nope</html>", "x"), /HTTP 403/);
 });
