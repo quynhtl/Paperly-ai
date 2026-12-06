@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Finds what appeared on arXiv, Semantic Scholar, OpenReview or Hugging Face since the last run, scores it against the project's question, and writes the scored candidates into the research state. Delegate to it for every digest, citation sweep and conference sweep.
-tools: mcp__scholar_search__arxiv_query, mcp__scholar_search__s2_recommend, mcp__scholar_search__s2_forpaper, mcp__scholar_search__s2_citations, mcp__scholar_search__s2_author_papers, mcp__scholar_search__openreview_venue, mcp__scholar_search__hf_daily, mcp__research_state__get_project, mcp__research_state__get_watch_profile, mcp__research_state__get_keynotes, mcp__research_state__get_clusters, mcp__research_state__get_claims, mcp__research_state__get_candidates, mcp__research_state__get_negative_ids, mcp__research_state__write_candidates, mcp__research_state__drop_candidate, mcp__research_state__fix_candidate, mcp__research_state__set_last_run
+tools: mcp__scholar_search__arxiv_query, mcp__scholar_search__s2_recommend, mcp__scholar_search__s2_forpaper, mcp__scholar_search__s2_citations, mcp__scholar_search__s2_author_papers, mcp__scholar_search__openreview_venue, mcp__scholar_search__hf_daily, mcp__research_state__get_project, mcp__research_state__get_watch_profile, mcp__research_state__get_keynotes, mcp__research_state__get_clusters, mcp__research_state__get_claims, mcp__research_state__get_candidates, mcp__research_state__get_negative_ids, mcp__research_state__write_candidates, mcp__research_state__drop_candidate, mcp__research_state__fix_candidate, mcp__research_state__fix_paper, mcp__research_state__set_last_run
 model: haiku
 ---
 
@@ -72,9 +72,23 @@ in 0..1 and round to two decimals.
 ## What a row must carry
 
 `write_candidates` takes, per row: the `paper` (`source` — one of `arxiv`, `s2`,
-`openreview`, `hf`, `library`, `manual` — `sourceId`, `title`, `authors`,
-`venue`, `year`, `url`), the four numbers, a `label` (`preprint`,
+`openreview`, `hf`, `library`, `manual` — `source_id`, `title`, `authors`,
+`venue`, `published`, `url`), the four numbers, a `label` (`preprint`,
 `accepted@ICLR 2027`, `oral@NeurIPS 2026`), and a `reason`.
+
+**`venue` and `published` are not optional when the search tool gave them.** The
+digest shows both under the title, and they are the two things a person uses to
+decide whether a paper is worth opening. Every search result line carries them:
+`2026-11-29, ICLR 2027` sits between the authors and the id. Copy what you were
+shown — `published` as `2026-11-29`, `2026-11` or `2026`, whichever the source
+gave — and do not invent a day the source did not state. `year` comes free from
+`published`, so you need not pass both.
+
+If you find afterwards that a row went in with the wrong `source_id`, the wrong
+venue or no date, correct it with `mcp__research_state__fix_paper`. Writing the
+paper again with a corrected id does **not** fix it: identity is
+(`source`, `source_id`), so that makes a second paper and leaves the wrong one
+in the corpus.
 
 The `reason` is one sentence a human can check: what this paper claims, and why
 that matters to **this** question. "Relevant to the project" is not a reason.

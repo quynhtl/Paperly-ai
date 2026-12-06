@@ -575,6 +575,57 @@ minutes later, over both schemes, twice in a row. HTTP 0 is Paperly's own code
 for "no answer at all", and the message it prints names both of the plausible
 causes -- a malformed query and throttling -- without claiming to know which.
 
+### A paper recorded as the wrong paper
+
+`upsertPaper` keys on `(project_id, source, source_id)`, which is what lets a
+scout score the same paper across five digests without making five rows. It also
+means a `source_id` typed wrong is not a wrong *field*: it is a different paper.
+Writing it again with the right id makes a second row and leaves the first in
+the corpus, and `drop_candidate` only removes the score, not the paper. A real
+run hit this -- a row carrying `DOI:10.1109/ACCESS` whose link was
+`10.70003/160792642026112706005` -- and could only report it.
+
+`fix_paper` is the way back. It changes any field of a paper already in the
+corpus, identity included, and when the corrected identity is already another
+paper in the project it refuses and names that paper rather than merging:
+candidates, keynotes, claims and evidence all point at a paper id, and merging
+them is not a correction.
+
+### The venue was in the database and never on screen
+
+The line under a title was built as `label || venue`. A candidate's label is
+almost always `preprint`, so the venue almost never appeared -- a digest could
+not tell the user that a paper was at ICLR. Both are shown now, because they
+answer different questions: the venue is where it was published, the label is
+what happened to it there. A label that already names the venue
+(`accepted@ICLR 2027` beside `ICLR 2027`) is not printed twice.
+
+### And a date, not just a year
+
+`papers` had `year` and nothing finer, so "2026" was all a digest could say
+about a paper in a field where a fortnight matters. Papers now carry
+`published`: `2026-11-29`, `2026-11` or `2026`, whichever the source gave, and
+the digest reads it back as "29 November 2026".
+
+Every source already knew: arXiv sends a full timestamp, OpenReview milliseconds
+in `pdate`, Hugging Face a day, Semantic Scholar a `publicationDate` that had
+simply never been asked for in the `fields` list. They disagree about shape, so
+`normalizePublished` keeps a year, a month or a day and drops anything else --
+an unparseable date is worse in a column than an empty one. `year` is derived
+from it when a model passes only one of the two.
+
+The search tools print the date in the line a model reads, between the authors
+and the id, because a model can only pass on what it was shown.
+
+**Schema change, on a database that already exists.** `RESEARCH_SCHEMA` is a
+list of `CREATE TABLE IF NOT EXISTS`, which does nothing to a table that is
+already there, so the column is declared twice: once in the table, once as
+`RESEARCH_MIGRATIONS`, run after it. SQLite has no `ADD COLUMN IF NOT EXISTS`,
+so that statement fails on every open after the first, and `alreadyApplied`
+is what tells that one harmless failure (`duplicate column name`) from a real
+one. Checked on the dev profile against 80 papers and 76 candidates: the column
+appeared, every row survived, and a second start came up clean.
+
 ### The coordinator reported on a window it cannot see
 
 Its report ended: "the window still shows all 13 new rows, plus the 29 from this

@@ -12,6 +12,7 @@ import {
   RESEARCH_STATE_TOOLS,
   callResearchStateTool,
   createResearchStateHost,
+  normalizePublished,
   scholarIdFor,
   watchStampFor,
 } from "../../src/modules/research/mcp/researchStateTools.ts";
@@ -59,6 +60,22 @@ function fakeStore(overrides = {}) {
       venues: [],
       lastDaily: null,
       lastWeekly: null,
+    }),
+    fixPaper: record("fixPaper", {
+      ok: true,
+      paper: {
+        id: "pa1",
+        projectId: "p1",
+        source: "arxiv",
+        sourceId: "2601.14192",
+        title: "A paper",
+        authors: [],
+        venue: "ICLR 2027",
+        year: 2026,
+        published: "2026-11-29",
+        addedToLibrary: 0,
+        url: "",
+      },
     }),
     upsertPaper: record("upsertPaper", {
       id: "pa1",
@@ -379,6 +396,7 @@ test("write_candidates takes a whole run and reports each paper's id", async () 
     authors: ["A. Author"],
     venue: "",
     year: 2025,
+    published: "",
     url: "",
   });
 
@@ -990,5 +1008,96 @@ test("both new tools are declared, and neither needs the user's permission", () 
     assert.equal(checkToolArguments(tool, { paper_id: "pa1" }), null);
     // Writing Paperly's own state is not a gate: nothing here leaves it.
     assert.ok(!tool.annotations?.readOnlyHint);
+  }
+});
+
+/* ----------------------------- a paper recorded as the wrong paper */
+
+test("a date is kept only when it is one, and always in one shape", () => {
+  assert.equal(normalizePublished("2026-11-29"), "2026-11-29");
+  assert.equal(normalizePublished("2026/11/29"), "2026-11-29");
+  assert.equal(normalizePublished("2026-1-5"), "2026-01-05");
+  assert.equal(normalizePublished("2026-11"), "2026-11");
+  assert.equal(normalizePublished("2026"), "2026");
+  // arXiv hands over a whole timestamp; the day is the part worth keeping.
+  assert.equal(normalizePublished("2026-11-29T18:00:02Z"), "2026-11-29");
+  // OpenReview counts in milliseconds.
+  assert.equal(normalizePublished(1796533109139), "2026-12-06");
+  // A month that is not a month loses the month, not the year.
+  assert.equal(normalizePublished("2026-13-01"), "2026");
+  assert.equal(normalizePublished("2026-11-45"), "2026-11");
+  // And anything that is not a date at all is dropped rather than stored.
+  for (const junk of ["", "   ", "last spring", "n.d.", "1066", "3000-01-01", null, undefined, {}]) {
+    assert.equal(normalizePublished(junk), "", JSON.stringify(junk));
+  }
+});
+
+test("fix_paper changes identity, which upsert_paper cannot", async () => {
+  const dependencies = deps();
+  const result = await call(
+    "fix_paper",
+    { paper_id: "pa1", source_id: "2601.14192", venue: "ICLR 2027", published: "2026-11-29" },
+    inFlow,
+    dependencies,
+  );
+  const [, , , patch] = dependencies.store.calls.find((entry) => entry[0] === "fixPaper");
+  assert.deepEqual(patch, {
+    sourceId: "2601.14192",
+    venue: "ICLR 2027",
+    published: "2026-11-29",
+    // The year comes free with the date rather than having to be passed twice.
+    year: 2026,
+  });
+  assert.match(result.text, /pa1 is now arxiv:2601\.14192/);
+  assert.match(result.text, /ICLR 2027, 2026-11-29/);
+});
+
+test("fix_paper refuses an identity another paper already has, and changes nothing", async () => {
+  const store = fakeStore({
+    fixPaper: () => Promise.resolve({ ok: false, reason: "conflict", otherId: "pa7" }),
+  });
+  const result = await call(
+    "fix_paper",
+    { paper_id: "pa1", source: "arxiv", source_id: "2601.99999" },
+    inFlow,
+    deps({ store }),
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.text, /pa7/);
+  assert.match(result.text, /Nothing was changed/);
+  // Merging two papers is not a correction: candidates, keynotes, claims and
+  // evidence all point at a paper id.
+  assert.doesNotMatch(result.text, /merge/i);
+});
+
+test("fix_paper on a paper that is not there, and with nothing to change", async () => {
+  const missing = fakeStore({ fixPaper: () => Promise.resolve({ ok: false, reason: "not-found" }) });
+  const gone = await call("fix_paper", { paper_id: "pa9", title: "x" }, inFlow, deps({ store: missing }));
+  assert.equal(gone.isError, true);
+  assert.match(gone.text, /no paper pa9/);
+
+  const dependencies = deps();
+  const empty = await call("fix_paper", { paper_id: "pa1" }, inFlow, dependencies);
+  assert.equal(empty.isError, true);
+  assert.ok(!dependencies.store.calls.some((entry) => entry[0] === "fixPaper"));
+});
+
+test("fix_paper rejects a date it cannot store rather than storing nothing quietly", async () => {
+  const dependencies = deps();
+  const result = await call(
+    "fix_paper",
+    { paper_id: "pa1", published: "sometime in the spring" },
+    inFlow,
+    dependencies,
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.text, /not a date Paperly can store/);
+  assert.ok(!dependencies.store.calls.some((entry) => entry[0] === "fixPaper"));
+});
+
+test("every paper-shaped tool takes a published date", () => {
+  for (const name of ["upsert_paper", "fix_paper", "put_keynote"]) {
+    const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === name);
+    assert.ok(tool.inputSchema.properties.published, `${name} needs it`);
   }
 });

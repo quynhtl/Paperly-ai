@@ -174,6 +174,8 @@ function toLimit(value: unknown, fallback: number, most: number): number {
 interface ScholarPaper {
   title: string;
   year: string;
+  /** "2026-11-29", "2026-11" or "": what the source said, nothing inferred. */
+  published: string;
   venue: string;
   authors: string[];
   id: string;
@@ -183,7 +185,9 @@ interface ScholarPaper {
 }
 
 function paperLine(index: number, paper: ScholarPaper): string {
-  const where = [paper.year, paper.venue].filter(Boolean).join(", ");
+  // The date when the source gave one, the year otherwise: a model can only
+  // pass on what it was shown, and `published` is what the digest draws.
+  const where = [paper.published || paper.year, paper.venue].filter(Boolean).join(", ");
   const authors =
     paper.authors.length > 4
       ? `${paper.authors.slice(0, 4).join(", ")}, et al.`
@@ -568,6 +572,7 @@ async function arxivQuery(args: Record<string, unknown>, deps: ScholarDependenci
   const papers: ScholarPaper[] = fresh.slice(0, limit).map((entry) => ({
     title: entry.title,
     year: (entry.published || entry.updated).slice(0, 4),
+    published: (entry.published || entry.updated).slice(0, 10),
     venue: "arXiv",
     authors: entry.authors,
     id: `arXiv:${entry.arxivId}`,
@@ -686,6 +691,11 @@ function s2Paper(raw: unknown, extra: string[] = []): ScholarPaper {
   return {
     title: collapse(String(paper.title ?? "")),
     year: paper.year ? String(paper.year) : "",
+    // S2 answers with publicationDate only when it knows one, and for a lot of
+    // preprints it does not; the year is still there.
+    published: /^\d{4}(-\d{2}){0,2}$/.test(String(paper.publicationDate ?? ""))
+      ? String(paper.publicationDate)
+      : "",
     venue: collapse(String(paper.venue ?? "")),
     authors: authorNames(paper.authors),
     id,
@@ -707,7 +717,7 @@ async function s2ForPaper(
 ): Promise<McpToolResult> {
   const url =
     `https://api.semanticscholar.org/recommendations/v1/papers/forpaper/${encodeURIComponent(id)}` +
-    `?fields=title,year,venue,authors,externalIds,citationCount&limit=${limit}`;
+    `?fields=title,year,publicationDate,venue,authors,externalIds,citationCount&limit=${limit}`;
   const answer = await s2Json(url, deps);
   if (answer.failure) {
     return answer.failure;
@@ -757,7 +767,7 @@ async function s2Citations(args: Record<string, unknown>, deps: ScholarDependenc
   const limit = toLimit(args.limit, 20, 100);
   const url =
     `https://api.semanticscholar.org/graph/v1/paper/${encodeURIComponent(id)}/citations` +
-    `?fields=title,year,venue,authors,externalIds,contexts,intents,isInfluential&limit=${limit}`;
+    `?fields=title,year,publicationDate,venue,authors,externalIds,contexts,intents,isInfluential&limit=${limit}`;
   const answer = await s2Json(url, deps);
   if (answer.failure) {
     return answer.failure;
@@ -787,7 +797,7 @@ async function s2AuthorPapers(args: Record<string, unknown>, deps: ScholarDepend
   const limit = toLimit(args.limit, 20, 100);
   const url =
     `https://api.semanticscholar.org/graph/v1/author/${encodeURIComponent(authorId)}/papers` +
-    `?fields=title,year,venue,externalIds,citationCount&limit=${limit}`;
+    `?fields=title,year,publicationDate,venue,externalIds,citationCount&limit=${limit}`;
   const answer = await s2Json(url, deps);
   if (answer.failure) {
     return answer.failure;
@@ -815,6 +825,16 @@ function noteValue(content: unknown, name: string): unknown {
     return (field as { value: unknown }).value;
   }
   return field;
+}
+
+/** OpenReview reports times as milliseconds since the epoch, or not at all. */
+function openreviewDate(value: unknown): string {
+  const at = Number(value);
+  if (!Number.isFinite(at) || at <= 0) {
+    return "";
+  }
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
 }
 
 function decisionOf(note: Record<string, unknown>): string {
@@ -919,6 +939,9 @@ async function openreviewVenue(args: Record<string, unknown>, deps: ScholarDepen
     return {
       title: collapse(String(title ?? "")),
       year: /\b(20\d\d)\b/.exec(venueId)?.[1] || "",
+      // `pdate` is when it was published, `cdate` when the record was created;
+      // either is better than a year read out of the venue's name.
+      published: openreviewDate(note.pdate ?? note.cdate),
       venue: venueId,
       authors: authorNames(authors),
       id: id ? `OpenReview:${id}` : "",
@@ -962,6 +985,7 @@ async function hfDaily(deps: ScholarDependencies): Promise<McpToolResult> {
           upvotes: Number.isFinite(upvotes) ? upvotes : -1,
           title: collapse(String(paper.title ?? row.title ?? "")),
           year: at.slice(0, 4),
+          published: at.slice(0, 10),
           venue: "arXiv via Hugging Face",
           authors: authorNames(paper.authors),
           id: arxivId ? `arXiv:${arxivId}` : "",
@@ -973,6 +997,7 @@ async function hfDaily(deps: ScholarDependencies): Promise<McpToolResult> {
       .map((row) => ({
         title: row.title,
         year: row.year,
+        published: row.published,
         venue: row.venue,
         authors: row.authors,
         id: row.id,

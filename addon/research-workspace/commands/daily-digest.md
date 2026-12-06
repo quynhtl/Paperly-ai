@@ -44,9 +44,12 @@ today" and stop — do not relax the gate to fill the page.
 ## Stage 4 — leave the digest for the window
 
 The surviving candidates **are** the digest: the window draws them from
-`get_candidates` with their paper, score, components, label and reason. Make
+`get_candidates` with their paper, score, components, label and reason, and
+under each title it shows the authors, the publication date and the venue. Make
 sure every surviving row has a reason a human can check; if one does not, fix it
-with `mcp__research_state__fix_candidate` or drop the row.
+with `mcp__research_state__fix_candidate` or drop the row. A row whose paper
+went in with no venue, no date or a wrong source id is corrected with
+`mcp__research_state__fix_paper`, not by writing the paper again.
 
 Then `mcp__research_state__set_last_run` for `daily-digest` with the count and
 the top title. The next run reads it.

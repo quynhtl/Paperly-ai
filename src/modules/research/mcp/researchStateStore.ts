@@ -43,6 +43,8 @@ import type {
   KeynoteInput,
   Neighbour,
   NewProject,
+  PaperFix,
+  PaperFixResult,
   PaperInput,
   Ranking,
   ResearchStateStore,
@@ -60,6 +62,25 @@ import { randomHex } from "../../agent/util";
  * queried by the contents of a list, and a keynote's pages or a gap's evidence
  * are read back whole or not at all.
  */
+/**
+ * Changes to a table that may already exist, run after RESEARCH_SCHEMA.
+ *
+ * SQLite has no ADD COLUMN IF NOT EXISTS, and the schema above is a list of
+ * CREATE TABLE IF NOT EXISTS, which does nothing to a table that is already
+ * there. So a new column needs its own statement, and that statement fails on
+ * every open after the first. `alreadyApplied` is what tells that harmless
+ * failure apart from a real one; anything else still throws.
+ */
+export const RESEARCH_MIGRATIONS: string[] = [
+  // The date a paper was published, as the source gave it. Before this, a
+  // digest could only say the year.
+  `ALTER TABLE papers ADD COLUMN published TEXT NOT NULL DEFAULT ''`,
+];
+
+export function alreadyApplied(message: string): boolean {
+  return /duplicate column name/i.test(message);
+}
+
 export const RESEARCH_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
@@ -79,6 +100,7 @@ export const RESEARCH_SCHEMA: string[] = [
     authors TEXT NOT NULL,
     venue TEXT NOT NULL,
     year INTEGER,
+    published TEXT NOT NULL DEFAULT '',
     added_to_library INTEGER NOT NULL DEFAULT 0,
     url TEXT NOT NULL
   )`,
@@ -422,6 +444,7 @@ function paperFrom(row: Row): PaperRecord {
     authors: listFrom(row.authors),
     venue: String(row.venue ?? ""),
     year: row.year === null || row.year === undefined ? null : Number(row.year),
+    published: String(row.published ?? ""),
     addedToLibrary: Number(row.added_to_library) || 0,
     url: String(row.url ?? ""),
   };
@@ -599,9 +622,12 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
     );
     const id = existing ? String(existing.id) : newId();
     const year = paper.year === undefined || paper.year === null ? null : Number(paper.year);
+    // A later run that does not know the date must not erase one an earlier run
+    // did know: the sources differ in what they report about the same paper.
+    const published = paper.published ?? (existing ? String(existing.published ?? "") : "");
     await run(
-      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, year, added_to_library, url)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, year, published, added_to_library, url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       [
         id,
         projectId,
@@ -611,12 +637,59 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
         toJson(paper.authors ?? []),
         paper.venue ?? "",
         year,
+        published,
         existing ? Number(existing.added_to_library) || 0 : 0,
         paper.url ?? "",
       ],
     );
     const saved = await one(`SELECT * FROM papers WHERE id=?`, [id]);
     return saved ? paperFrom(saved) : paperFrom({ id, project_id: projectId, ...paper });
+  };
+
+  const fixPaper = async (
+    projectId: string,
+    paperId: string,
+    patch: PaperFix,
+  ): Promise<PaperFixResult> => {
+    const row = await one(`SELECT * FROM papers WHERE id=? AND project_id=?`, [paperId, projectId]);
+    if (!row) {
+      return { ok: false, reason: "not-found" };
+    }
+    const current = paperFrom(row);
+    const next: PaperRecord = {
+      ...current,
+      ...patch,
+      year: patch.year === undefined ? current.year : patch.year === null ? null : Number(patch.year),
+    };
+
+    // The unique index would throw on a collision, and a throw here reaches the
+    // model as a tool crash rather than as something it can act on. Ask first.
+    if (next.source !== current.source || next.sourceId !== current.sourceId) {
+      const clash = await one(
+        `SELECT id FROM papers WHERE project_id=? AND source=? AND source_id=? AND id<>?`,
+        [projectId, next.source, next.sourceId, paperId],
+      );
+      if (clash) {
+        return { ok: false, reason: "conflict", otherId: String(clash.id) };
+      }
+    }
+
+    await run(
+      `UPDATE papers SET source=?, source_id=?, title=?, authors=?, venue=?, year=?, published=?, url=? WHERE id=?`,
+      [
+        next.source,
+        next.sourceId,
+        next.title,
+        toJson(next.authors),
+        next.venue,
+        next.year,
+        next.published,
+        next.url,
+        paperId,
+      ],
+    );
+    const saved = await one(`SELECT * FROM papers WHERE id=?`, [paperId]);
+    return { ok: true, paper: saved ? paperFrom(saved) : next };
   };
 
   const getClaim = async (claimId: string): Promise<ClaimRecord | null> => {
@@ -715,6 +788,7 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
     /* --------------------------------------------------- papers, keynotes */
 
     upsertPaper,
+    fixPaper,
 
     async getPapers(projectId: string): Promise<PaperRecord[]> {
       return (await rows(`SELECT * FROM papers WHERE project_id=? ORDER BY title`, [projectId])).map(paperFrom);
@@ -1258,6 +1332,15 @@ export async function openResearchStore(): Promise<ResearchStateStore> {
       const db = new Zotero.DBConnection(path) as unknown as _ZoteroTypes.DB;
       for (const statement of RESEARCH_SCHEMA) {
         await db.queryAsync(statement);
+      }
+      for (const statement of RESEARCH_MIGRATIONS) {
+        try {
+          await db.queryAsync(statement);
+        } catch (error) {
+          if (!alreadyApplied(error instanceof Error ? error.message : String(error))) {
+            throw error;
+          }
+        }
       }
       return createStore(db);
     })().catch((error) => {

@@ -252,7 +252,7 @@ test("s2_forpaper: URL, fields, and the no-key notice", async () => {
   assert.equal(
     d.calls[0].url,
     "https://api.semanticscholar.org/recommendations/v1/papers/forpaper/arXiv%3A2612.01844" +
-      "?fields=title,year,venue,authors,externalIds,citationCount&limit=5",
+      "?fields=title,year,publicationDate,venue,authors,externalIds,citationCount&limit=5",
   );
   assert.equal(d.calls[0].headers["x-api-key"], undefined);
   assert.match(result.text, /1\. Staged Verification for Long-Context Drafts \(2026, ICLR\)/);
@@ -304,7 +304,7 @@ test("s2_citations: contexts, intents and influence come through", async () => {
   assert.equal(
     d.calls[0].url,
     "https://api.semanticscholar.org/graph/v1/paper/arXiv%3A2612.01844/citations" +
-      "?fields=title,year,venue,authors,externalIds,contexts,intents,isInfluential&limit=3",
+      "?fields=title,year,publicationDate,venue,authors,externalIds,contexts,intents,isInfluential&limit=3",
   );
   assert.match(result.text, /Papers citing arXiv:2612\.01844/);
   assert.match(result.text, /influential/);
@@ -319,7 +319,7 @@ test("s2_author_papers reads the graph endpoint", async () => {
   assert.equal(
     d.calls[0].url,
     "https://api.semanticscholar.org/graph/v1/author/1741101/papers" +
-      "?fields=title,year,venue,externalIds,citationCount&limit=20",
+      "?fields=title,year,publicationDate,venue,externalIds,citationCount&limit=20",
   );
   assert.match(result.text, /Papers by author 1741101/);
   assert.match(result.text, /On Tokeniser Mismatch \(2024, EMNLP\)/);

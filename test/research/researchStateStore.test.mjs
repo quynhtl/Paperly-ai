@@ -25,9 +25,8 @@ registerHooks({
   },
 });
 
-const { RESEARCH_SCHEMA, cosine, decodeVector, encodeVector } = await import(
-  "../../src/modules/research/mcp/researchStateStore.ts"
-);
+const { RESEARCH_MIGRATIONS, RESEARCH_SCHEMA, alreadyApplied, cosine, decodeVector, encodeVector } =
+  await import("../../src/modules/research/mcp/researchStateStore.ts");
 
 const TABLES = [
   "projects",
@@ -168,5 +167,40 @@ test("a corrupt row gives an empty vector, never an exception", () => {
     } else {
       assert.deepEqual(decoded, []);
     }
+  }
+});
+
+/* ------------------------------- a column added to a table that exists */
+
+test("a new column is in the schema and in the migrations, or one of two databases is wrong", () => {
+  // CREATE TABLE IF NOT EXISTS does nothing to a table that is already there,
+  // so a column has to be declared twice: once for a database being made now,
+  // once for one made before the column existed. Leaving out either gives a
+  // store that works on one machine and not the other.
+  const papers = RESEARCH_SCHEMA.find((statement) => /CREATE TABLE IF NOT EXISTS papers/.test(statement));
+  assert.match(papers, /published TEXT NOT NULL DEFAULT ''/);
+  assert.ok(
+    RESEARCH_MIGRATIONS.some((statement) => /ALTER TABLE papers ADD COLUMN published/.test(statement)),
+    "an existing database needs the column too",
+  );
+});
+
+test("only SQLite's own \"already has it\" is swallowed", () => {
+  // Running a migration on every open means it fails on every open but the
+  // first. That one failure is expected; anything else is a broken database and
+  // has to be seen.
+  assert.equal(alreadyApplied("duplicate column name: published"), true);
+  assert.equal(alreadyApplied("SQLITE_ERROR: duplicate column name: published"), true);
+  assert.equal(alreadyApplied("no such table: papers"), false);
+  assert.equal(alreadyApplied("database is locked"), false);
+  assert.equal(alreadyApplied("disk I/O error"), false);
+  assert.equal(alreadyApplied(""), false);
+});
+
+test("every migration is one SQLite can be asked to run twice", () => {
+  for (const statement of RESEARCH_MIGRATIONS) {
+    // ADD COLUMN is the only shape whose repeat failure alreadyApplied knows.
+    // A DROP or a RENAME here would be swallowed as something else and lost.
+    assert.match(statement, /^ALTER TABLE \w+ ADD COLUMN /, statement);
   }
 });

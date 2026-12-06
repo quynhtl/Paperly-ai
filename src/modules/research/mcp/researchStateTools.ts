@@ -195,16 +195,71 @@ function fieldNumber(source: Record<string, unknown>, key: string, what: string)
   return value;
 }
 
+/**
+ * A publication date kept only when it is one, and always in the same shape.
+ *
+ * Sources disagree: arXiv gives a full timestamp, Semantic Scholar a date or
+ * nothing, Hugging Face a day, OpenReview milliseconds. A model passing any of
+ * them on would put four spellings of the same thing in one column, and a
+ * digest would show them side by side. Anything that is not a year, a month or
+ * a day is dropped rather than stored, because a date nobody can parse is worse
+ * in a column than an empty one.
+ */
+export function normalizePublished(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    // Milliseconds since the epoch, which is what OpenReview reports.
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+  }
+  if (typeof value !== "string") {
+    return "";
+  }
+  const text = value.trim().replace(/\//g, "-");
+  const match = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?/.exec(text);
+  if (!match) {
+    return "";
+  }
+  const [, year, month, day] = match;
+  const yearNumber = Number(year);
+  if (yearNumber < 1800 || yearNumber > 2200) {
+    return "";
+  }
+  if (!month) {
+    return year;
+  }
+  const monthNumber = Number(month);
+  if (monthNumber < 1 || monthNumber > 12) {
+    return year;
+  }
+  const padded = `${year}-${String(monthNumber).padStart(2, "0")}`;
+  if (!day) {
+    return padded;
+  }
+  const dayNumber = Number(day);
+  if (dayNumber < 1 || dayNumber > 31) {
+    return padded;
+  }
+  return `${padded}-${String(dayNumber).padStart(2, "0")}`;
+}
+
 /** The flat paper fields the paper-shaped tools share. */
 function paperFrom(source: Record<string, unknown>, what: string) {
   const year = source.year;
+  const published = normalizePublished(source.published);
   return {
     source: oneOf(source.source, PAPER_SOURCE_NAMES, `${what}.source`),
     sourceId: fieldText(source, "source_id", what),
     title: fieldText(source, "title", what),
     authors: source.authors === undefined || source.authors === null ? [] : asStringList(source.authors, `${what}.authors`),
     venue: trimmed(source.venue),
-    year: typeof year === "number" && Number.isFinite(year) ? year : null,
+    // A date carries the year, so a model that gives one need not give both.
+    year:
+      typeof year === "number" && Number.isFinite(year)
+        ? year
+        : published
+          ? Number(published.slice(0, 4))
+          : null,
+    published,
     url: trimmed(source.url),
   };
 }
@@ -345,8 +400,19 @@ const PAPER_FIELDS = {
   source_id: { type: "string", description: "That source's own id, e.g. an arXiv id or an S2 paper id." },
   title: { type: "string", description: "The paper's title." },
   authors: { type: "array", description: "Author names, an array of strings." },
-  venue: { type: "string", description: "Journal, conference or \"arXiv\"." },
-  year: { type: "integer", description: "Year of publication, if known." },
+  venue: {
+    type: "string",
+    description:
+      'Where it appeared, as a person would name it: "ICLR 2027", "NeurIPS 2026 Datasets", "TMLR", "arXiv". ' +
+      "Fill it whenever the source says; the digest shows it next to the paper.",
+  },
+  year: { type: "integer", description: "Year of publication. Not needed when you pass published." },
+  published: {
+    type: "string",
+    description:
+      'When it was published, as far as the source said: "2026-11-29", "2026-11" or "2026". ' +
+      "Pass what the source gave rather than guessing a day.",
+  },
   url: { type: "string", description: "A link back to the paper at its source." },
 };
 
@@ -461,6 +527,26 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
       type: "object",
       properties: { project_id: PROJECT_ID, ...PAPER_FIELDS },
       required: ["source", "source_id", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fix_paper",
+    title: "Correct a paper",
+    description:
+      "Changes a paper already in the corpus, its identity included. Use it when a paper was recorded with the wrong " +
+      "source id, the wrong venue, or no date -- upsert_paper keys on (source, source_id), so writing it again with a " +
+      "corrected id makes a second paper and leaves the wrong one behind. Only the fields you pass change. If the " +
+      "corrected identity is already another paper in this project, nothing is changed and you are told which paper " +
+      "that is.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: PROJECT_ID,
+        paper_id: { type: "string", description: "The paper's id in this state." },
+        ...PAPER_FIELDS,
+      },
+      required: ["paper_id"],
       additionalProperties: false,
     },
   },
@@ -615,7 +701,9 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
         items: {
           type: "array",
           description:
-            "An array of objects: {source, source_id, title, score, relevance, quality, signal, reason, label}, each optionally with authors (array), venue, year, url.",
+            "An array of objects: {source, source_id, title, score, relevance, quality, signal, reason, label}, each optionally " +
+            "with authors (array), venue, published (\"2026-11-29\"), year and url. Pass venue and published whenever the " +
+            "search tool reported them: the digest shows both next to the paper.",
         },
       },
       required: ["items"],
@@ -1487,6 +1575,70 @@ async function run(
           `Source: ${paper.source}:${paper.sourceId}${paper.venue ? `, ${paper.venue}` : ""}\n` +
           `${paper.addedToLibrary ? "Already in the user's library." : "Not in the user's library; that needs request_approval (kind add_to_library)."}`,
       };
+    }
+
+    case "fix_paper": {
+      const id = project();
+      const paperId = requiredText(args, "paper_id");
+      const patch: Record<string, unknown> = {};
+      if (args.source !== undefined) {
+        patch.source = oneOf(args.source, PAPER_SOURCE_NAMES, "source");
+      }
+      for (const [name, field] of [
+        ["source_id", "sourceId"],
+        ["title", "title"],
+        ["venue", "venue"],
+        ["url", "url"],
+      ] as const) {
+        const value = optionalText(args, name);
+        if (value !== undefined) {
+          patch[field] = value;
+        }
+      }
+      if (args.authors !== undefined && args.authors !== null) {
+        patch.authors = asStringList(args.authors, "authors");
+      }
+      const year = optionalNumber(args, "year");
+      if (year !== undefined) {
+        patch.year = year;
+      }
+      if (args.published !== undefined) {
+        const published = normalizePublished(args.published);
+        if (!published) {
+          return {
+            text: `"${String(args.published)}" is not a date Paperly can store. Use 2026-11-29, 2026-11 or 2026.`,
+            isError: true,
+          };
+        }
+        patch.published = published;
+        if (year === undefined) {
+          patch.year = Number(published.slice(0, 4));
+        }
+      }
+      if (!Object.keys(patch).length) {
+        return { text: "fix_paper was given nothing to change.", isError: true };
+      }
+
+      const answer = await store.fixPaper(id, paperId, patch);
+      if (answer.ok) {
+        const paper = answer.paper;
+        return {
+          text:
+            `${paper.id} is now ${paper.source}:${paper.sourceId} — ${cap(paper.title, 160)}` +
+            `${paper.venue ? ` (${paper.venue}` : ""}${paper.venue && paper.published ? `, ${paper.published}` : ""}` +
+            `${paper.venue ? ")" : paper.published ? ` (${paper.published})` : ""}`,
+        };
+      }
+      if (answer.reason === "conflict") {
+        return {
+          text:
+            `Paper ${answer.otherId} in this project is already ${trimmed(args.source) || "that source"}:` +
+            `${optionalText(args, "source_id") ?? "that id"}, so ${paperId} cannot be given the same identity. ` +
+            "Nothing was changed. Drop the candidate that points at the wrong paper instead, or correct a different field.",
+          isError: true,
+        };
+      }
+      return { text: `This project has no paper ${paperId}.`, isError: true };
     }
 
     case "put_keynote": {

@@ -47,8 +47,27 @@ export interface PaperInput {
   authors?: string[];
   venue?: string;
   year?: number | null;
+  /** "2026-11-29", "2026-11" or "2026". Left out, an existing date is kept. */
+  published?: string;
   url?: string;
 }
+
+/** What fix_paper may change. `source` and `sourceId` change its identity. */
+export interface PaperFix {
+  source?: PaperSource;
+  sourceId?: string;
+  title?: string;
+  authors?: string[];
+  venue?: string;
+  year?: number | null;
+  published?: string;
+  url?: string;
+}
+
+export type PaperFixResult =
+  | { ok: true; paper: PaperRecord }
+  | { ok: false; reason: "not-found" }
+  | { ok: false; reason: "conflict"; otherId: string };
 
 export interface KeynoteInput {
   paper: PaperInput;
@@ -154,6 +173,18 @@ export interface ResearchStateStore {
    * had nothing to throw them away with, so a digest could only ever grow.
    */
   dropCandidate(projectId: string, paperId: string): Promise<boolean>;
+  /**
+   * Corrects a paper in place, identity included.
+   *
+   * upsertPaper keys on (project, source, source_id), so a row written with the
+   * wrong source id is a wrong *paper*, not a wrong field: writing it again
+   * with the right id makes a second paper and leaves the first behind, and
+   * dropping its candidate does not remove it either. This is the only way
+   * back. A change that would collide with a paper already in the project is
+   * refused rather than merged -- candidates, keynotes, claims and evidence all
+   * point at a paper id, and merging them is not a correction.
+   */
+  fixPaper(projectId: string, paperId: string, patch: PaperFix): Promise<PaperFixResult>;
   /** Corrects a scored row in place. Returns the row as it now stands, or null. */
   updateCandidate(
     projectId: string,

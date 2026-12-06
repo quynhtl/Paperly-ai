@@ -87,8 +87,15 @@ export interface PaperRecord {
   sourceId: string;
   title: string;
   authors: string[];
+  /** Where it appeared: "arXiv", "ICLR 2027", "NeurIPS 2026 Datasets"… */
   venue: string;
   year: number | null;
+  /**
+   * When it was published, as far as the source said: "2026-11-29", "2026-11"
+   * or "2026". Empty when the source gave nothing. `year` stays because it is
+   * what sorting and scoring use; this is what a person reads.
+   */
+  published: string;
   /** 1 once the user approved adding it to the Paperly library. */
   addedToLibrary: number;
   url: string;

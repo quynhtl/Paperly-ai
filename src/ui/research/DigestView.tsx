@@ -8,6 +8,7 @@
 // the research state, so it goes through the gate rather than happening here.
 
 import React from "react";
+import { paperMeta } from "../../modules/research/paperMeta";
 import type { DigestEntry } from "../../modules/research/types";
 import { researchStrings } from "./researchStrings";
 
@@ -56,16 +57,7 @@ export function DigestView({ entries, isZh, onFeedback, onOpen }: DigestViewProp
               </span>
               <div className="pr-paper-main">
                 <h3 className="pr-paper-title">{paper.title}</h3>
-                <div className="pr-paper-meta">
-                  {[
-                    paper.authors.slice(0, 3).join(", ") +
-                      (paper.authors.length > 3 ? " et al." : ""),
-                    paper.year ? String(paper.year) : "",
-                    candidate.label || paper.venue,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
+                <div className="pr-paper-meta">{paperMeta(paper, candidate)}</div>
               </div>
             </div>
 
