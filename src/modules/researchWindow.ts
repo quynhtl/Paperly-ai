@@ -1,5 +1,5 @@
-// Opening and closing the Research Studio window, and the one menu entry that
-// gets you there.
+// Opening and closing the Research Studio window, and the two entries that get
+// you there: a toolbar button and a menu item.
 //
 // The whole of the multi-agent surface lives behind this: a separate window,
 // opened with openDialog the way the bot's character editor is
@@ -18,6 +18,7 @@ import { loadResearchState, refreshResearchCli } from "./research/researchServic
 
 const STUDIO_URL = `chrome://${config.addonRef}/content/researchStudio.xhtml`;
 const MENU_ITEM_ID = "zotero-webai-research-menuitem";
+const TOOLBAR_BUTTON_ID = "zotero-webai-research-toolbarbutton";
 const ROOT_ID = "paperly-research-root";
 const STYLESHEET_LINK_ID = "zotero-webai-research-stylesheet";
 
@@ -156,4 +157,57 @@ export function registerResearchMenu(win: Window): void {
 
 export function removeResearchMenu(win: Window): void {
   win.document.getElementById(MENU_ITEM_ID)?.remove();
+}
+
+/**
+ * The button in the collections toolbar, beside the marketplace one.
+ *
+ * The menu item on its own was not enough: View holds seventeen entries and
+ * the three Paperly ones sit at the bottom of it, so the studio was there and
+ * nobody found it. This goes next to `zotero-tb-extensions`, which is the
+ * other app-level Paperly surface and already lives in that toolbar, rather
+ * than into the item pane's toolbar where it would compete with the buttons
+ * that act on the selected item.
+ *
+ * Nothing in the running layout moves: one button is appended, and ADR-0007
+ * still holds -- the AI column, the Conversation view and the item pane are
+ * untouched.
+ */
+export function registerResearchToolbarButton(win: Window): void {
+  const doc = win.document;
+  if (doc.getElementById(TOOLBAR_BUTTON_ID)) {
+    return;
+  }
+  const toolbar = doc.getElementById("zotero-collections-toolbar");
+  if (!toolbar) {
+    return;
+  }
+  const makeXUL = (tag: string) =>
+    (doc as Document & { createXULElement?: (t: string) => Element }).createXULElement?.(tag) ??
+    doc.createElement(tag);
+
+  const button = makeXUL("toolbarbutton") as HTMLElement;
+  button.id = TOOLBAR_BUTTON_ID;
+  button.className = "zotero-tb-button";
+  button.setAttribute("tabindex", "-1");
+  button.setAttribute(
+    "tooltiptext",
+    isChineseLocale() ? "Paperly 研究工作室" : "Paperly Research Studio",
+  );
+  button.addEventListener("command", () => {
+    openResearchStudio(win);
+  });
+
+  // After the marketplace button when it is there, and before the spacer that
+  // pushes the search box to the far end either way.
+  const after = doc.getElementById("zotero-tb-extensions");
+  if (after && after.parentElement === toolbar) {
+    after.after(button);
+  } else {
+    toolbar.firstElementChild?.after(button);
+  }
+}
+
+export function removeResearchToolbarButton(win: Window): void {
+  win.document.getElementById(TOOLBAR_BUTTON_ID)?.remove();
 }

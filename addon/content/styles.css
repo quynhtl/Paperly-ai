@@ -2403,3 +2403,26 @@
   border-left: 2px solid var(--pr-border);
   color: var(--pr-muted);
 }
+
+/* ---------------------------------------------- Research Studio: toolbar */
+/* The button beside the marketplace one in the collections toolbar. The
+   stylesheet is loaded into the main window by hooks.ts, so these rules reach
+   a XUL toolbarbutton there. `context-fill` is what makes the icon follow the
+   theme's foreground colour the way Zotero's own toolbar icons do. */
+#zotero-webai-research-toolbarbutton {
+  list-style-image: url("chrome://zotero-webai/content/icons/research-studio.svg");
+  -moz-context-properties: fill, fill-opacity, stroke;
+  fill: currentColor;
+  stroke: currentColor;
+}
+
+#zotero-webai-research-toolbarbutton .toolbarbutton-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Collapsing the collections pane hides the other two buttons in this toolbar;
+   without this the studio button would be left floating over the item tree. */
+#zotero-collections-pane[collapsed] #zotero-webai-research-toolbarbutton {
+  visibility: hidden;
+}

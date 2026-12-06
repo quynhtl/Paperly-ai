@@ -409,6 +409,26 @@ refusing. And `contents` is the one string argument the tools file does not trim
   characters rather than checking it against a list of attacks. The bytes that
   land are the bytes on the card.
 
+### Two ways in, after the menu item was not found
+
+Assumption 6 below says the studio gets one plain menu entry and nothing else,
+so that no part of the running layout has to move. The entry is real and it
+works, and the person it was built for still could not find it twice: `View`
+holds seventeen items and the three Paperly ones are at the bottom.
+
+There is now a button in the collections toolbar as well, right after
+`zotero-tb-extensions`. That toolbar is where Paperly's other app-level surface
+already lives, it has room, and a studio that belongs to the application rather
+than to the selected item does not belong among the item pane's buttons. The
+button is appended at run time by the plugin; `paperly-client` is unchanged,
+and so are the AI column, the Conversation view and the item pane (ADR-0007).
+
+Its icon ships at `addon/content/icons/research-studio.svg`. It first shipped
+invisible: `stroke="context-fill, currentColor"` is not valid, and an SVG that
+paints nothing fails silently -- the button was 28x28 and present in the DOM,
+with the right `list-style-image`, and simply drew empty space. `context-stroke`
+alone, with `-moz-context-properties` on the rule, makes it follow the theme.
+
 ## Assumptions taken while building this
 
 Decided without asking, as the task asked; each is cheap to change.
@@ -513,6 +533,13 @@ doing, because the obvious alternative is also broken:
 | `fetch` on `chrome://paperly-ai/...` | NetworkError |
 
 `readTemplate` now uses `fetch`.
+
+The last row of that table was a bad measurement, kept here because it was
+acted on: the plugin's `addonRef` is `zotero-webai`, not `paperly-ai`, so that
+URL named nothing. `chrome://zotero-webai/content/...` resolves perfectly well
+-- the toolbar button's icon is loaded that way. It changes nothing about the
+fix, since `jar:` is what `rootURI` hands back either way, but "chrome:// does
+not work here" would have been a wrong thing to leave in a doc.
 
 ### Three smaller things that run found
 

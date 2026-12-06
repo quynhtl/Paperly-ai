@@ -45,7 +45,9 @@ import {
   closeResearchStudio,
   registerResearchMenu,
   registerResearchStudioWindow,
+  registerResearchToolbarButton,
   removeResearchMenu,
+  removeResearchToolbarButton,
   unregisterResearchStudioWindow,
 } from "./modules/researchWindow";
 import type { ScopeContext } from "./types/scope";
@@ -204,9 +206,11 @@ async function onMainWindowLoad(win: Window): Promise<void> {
 
   loadStylesheet(win);
   registerWebAIColumnMenu(win);
-  // View > Paperly Research Studio: the only entry point for the multi-agent
-  // surface, so nothing in the running layout has to move.
+  // Two ways into the multi-agent surface, both additive: a button in the
+  // collections toolbar beside the marketplace one, and View > Paperly
+  // Research Studio. The menu item alone was not findable.
   registerResearchMenu(win);
+  registerResearchToolbarButton(win);
   // The menu entry goes up whether or not the bot does: it is the switch that
   // brings the bot back after it has been turned off.
   registerFloatingBotMenu(win);
@@ -283,6 +287,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   uninstallFloatingBot(win);
   removeFloatingBotMenu(win);
   removeResearchMenu(win);
+  removeResearchToolbarButton(win);
   closeResearchStudio();
   uninstallWebAINewWindowHandler(win);
   unloadStylesheet(win);
@@ -337,6 +342,7 @@ async function onShutdown(): Promise<void> {
   for (const win of Zotero.getMainWindows()) {
     removeFloatingBotMenu(win);
     removeResearchMenu(win);
+    removeResearchToolbarButton(win);
     uninstallWebAINewWindowHandler(win);
     unloadStylesheet(win);
   }

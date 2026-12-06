@@ -635,9 +635,13 @@ tabs jump, the button is back inside `#tab-bar-container`.
 The studio is a window of its own, so this checks it opens, leaves everything
 else alone, and that its two MCP endpoints answer only with the right token.
 
-1. `View > Paperly Research Studio`. The window opens at 1180×760 and the
-   banner reads the Claude Code version and plan. Run and Create are dimmed
-   until a project exists.
+1. The button in the collections toolbar, right of the marketplace one, opens
+   the window; so does `View > Paperly Research Studio`. The icon has to be
+   drawn, not blank: an SVG that paints nothing leaves a correctly sized,
+   correctly styled, completely invisible button. Clicking it twice must not
+   open a second window. The window opens at 1180×760 and the banner reads the
+   Claude Code version and plan. Run and Create are dimmed until a project
+   exists.
 2. The library window behind it is untouched: the Paperly AI column, its View
    entry, the bot's View entry and the item-list columns are all as they were.
 3. Close it from its own Close button, open it again, close it. No second
