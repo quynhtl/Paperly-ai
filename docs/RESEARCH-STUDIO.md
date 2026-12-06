@@ -331,6 +331,30 @@ Four things, in the order they apply:
   trade: a missing library is a blocker the user is told about, not something a
   flow fixes behind them.
 
+### The template git never had
+
+Worth keeping, because the class of bug repeats. `.gitignore` carried a bare
+`CLAUDE.md` rule, from ADR-0009, so Claude Code's own notes could never be
+committed by accident. A bare rule matches at every depth, and it also matched
+`addon/research-workspace/CLAUDE.md` — which is not a file for Claude working on
+Paperly but a **shipped asset**: the Coordinator's instructions, copied out of
+the .xpi into the user's workspace at run time.
+
+So Research Studio was built, tested and shipped for a while from a file that
+existed on one machine. A fresh clone, and CI, would have produced an .xpi with
+25 templates instead of 26 and a Coordinator with no rules at all about gates,
+budgets or delegation — and **nothing would have failed loudly**, because
+`MANIFEST.txt` is generated from whatever is on disk. The same shape as the
+`MANIFEST`/`VERSION` extension bug in assumption 7: a build that succeeds while
+shipping less than it should.
+
+`.gitignore` now has an exception for that one path and nothing else; the root
+`CLAUDE.md` is still refused. Verified by building from `git archive HEAD` in a
+clean directory: 26 templates, `CLAUDE.md` in the .xpi. And a test compares
+every file under `addon/research-workspace/` against `git ls-files`, because the
+working tree holds the file either way — which is exactly why this went
+unnoticed. Verified by breaking it.
+
 ### Paperly writes, the shell runs
 
 The gap that only showed up on the third run: **the runner could not create a
@@ -490,21 +514,6 @@ behind.
 
 Phases 0–5 are built; 6 is not. What is left:
 
-- **The Coordinator's `CLAUDE.md` is not tracked by git, and must be.** `.gitignore`
-  carries a bare `CLAUDE.md` rule (ADR-0009, keeping AI-facing files out of the
-  public repo), and a bare rule matches at every depth — including
-  `addon/research-workspace/CLAUDE.md`, which is not a file for Claude working
-  on Paperly but a **shipped asset**: the Coordinator's instructions, copied out
-  of the .xpi into the user's workspace at run time. So this repository has
-  always built, tested and shipped Research Studio from a file that exists only
-  on this machine. **A fresh clone, and CI, build an .xpi whose Coordinator has
-  no instructions at all** — 25 templates instead of 26, and a flow with no
-  rules about gates, budgets or delegation.
-
-  The fix is one line, `!addon/research-workspace/CLAUDE.md`, and it needs the
-  user's decision because it loosens an ADR-0009 rule: the intent of that ADR is
-  files that instruct an AI *about this repository*, which this is not. Until it
-  is tracked, do not clone and build this branch elsewhere.
 
 - **Phase 6, the scheduler.** Nothing is built. `watch_profiles.last_daily` and
   `last_weekly` are already written by the flows, so a scheduler has the state
