@@ -451,21 +451,40 @@ Decided without asking, as the task asked; each is cheap to change.
    Servers arrive through `--mcp-config` so the file holding the tokens can be
    0600 and short-lived, and hooks are never written at all.
 
-### What the in-app check could not cover this time
+### What the in-app check found for phase 5
 
-The endpoint probe from phases 0–4 (401 without the token, the tool list with
-it) was **not repeated for phase 5**. The dev instance started correctly on its
-own profile and `~/Zotero-paperly-dev`, but another Paperly -- launched from
-this same staging build with no `-profile`, so on the default profile, and
-already running before any of this -- held `127.0.0.1:23119`, so the dev
-instance's endpoints were unreachable there and the probe answered "No endpoint
-found" from the wrong process. Nothing was written to it, and it was left
-running.
+Repeated on the dev profile with no other Paperly running, after the user quit
+the one on the default profile. (The first attempt had hit the wrong process: a
+Paperly started from this same staging build with no `-profile` already held
+`127.0.0.1:23119`, and answered "No endpoint found" for the dev instance's
+paths. Nothing was written to it.)
 
-So for phase 5, `approve_tool` and `write_run_file` are verified through the
-out-of-app harness against the real tool layer, and **not** yet verified as
-registered inside Zotero's own server. Redo step 4 of the checklist below with
-no other Paperly running; the number to expect is 39 tools.
+The endpoint still refuses what it refused in phases 0–4, and now carries the
+phase 5 tools:
+
+| Probe | Answer |
+| --- | --- |
+| no token | 401 |
+| wrong token | 401 |
+| right token | 200 |
+| `Origin: https://evil.example` | connection closed (curl exit 000) |
+| unknown path | 404 |
+
+`research_state` lists **39** tools and `scholar_search` **7**, inside Zotero's
+own server rather than the harness. `approve_tool`, `write_run_file`, `put_plan`
+and `request_approval` are all registered, `get_experiments` takes
+`experiment_id`, and `approve_tool` is the one tool whose schema is left open on
+purpose.
+
+The three invariants that hold the shell were then probed through the real
+service, not a fake:
+
+- `approve_tool` for `Bash` with no approved plan in the flow →
+  `{"behavior":"deny","message":"No experiment has been approved in this flow,
+  so there is nowhere to run anything…"}`, parseable, as the CLI needs it to be;
+- `approve_tool` for a tool that is not `Bash` → `deny`;
+- `write_run_file` with no run directory → `isError`, "There is no run directory
+  in this flow".
 
 ## How to test it by hand
 
