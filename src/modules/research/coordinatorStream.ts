@@ -285,6 +285,47 @@ export interface RunTotals {
   turns: number;
 }
 
+/**
+ * What a rate-limit event is worth telling the user, or null for nothing.
+ *
+ * Claude Code emits one of these on nearly every turn, and almost always with
+ * `status: "allowed"` -- which only means the request was permitted. Printing
+ * it put a yellow line reading "Claude Code reports its rate limit is allowed"
+ * under a running flow: it reads like a warning, it is not one, and it says
+ * nothing anyone can act on. Only another status is worth a line, and then it
+ * is worth a line that says which window and when it comes back.
+ */
+export function rateLimitNotice(event: {
+  status: string;
+  resetsAt?: number;
+  limitType?: string;
+}): string | null {
+  if (event.status === "allowed") {
+    return null;
+  }
+  const windowName =
+    event.limitType === "five_hour"
+      ? "5-hour"
+      : event.limitType === "seven_day"
+        ? "weekly"
+        : null;
+  // resetsAt comes in seconds, the way the CLI prints it.
+  const resets =
+    typeof event.resetsAt === "number" && Number.isFinite(event.resetsAt)
+      ? new Date(event.resetsAt * 1000).toLocaleString()
+      : null;
+  const where = windowName ? `your ${windowName} usage limit` : "your usage limit";
+  const when = resets ? ` It resets at ${resets}.` : "";
+
+  if (event.status === "allowed_warning") {
+    return `Close to ${where}.${when}`;
+  }
+  if (event.status === "rejected") {
+    return `${where.charAt(0).toUpperCase()}${where.slice(1)} is reached, so the flow cannot go on.${when}`;
+  }
+  return `Claude Code reports its rate limit is ${event.status}.${when}`;
+}
+
 export const NO_TOTALS: RunTotals = { input: 0, output: 0, turns: 0 };
 
 /**

@@ -441,6 +441,25 @@ and it survived every check so far. The window was opened, the endpoints were
 called, the tools were listed, a flow was run from a project created through
 the MCP tools -- and no test and no check ever typed into the form.
 
+### A notice that read as a warning and said nothing
+
+Claude Code emits a `rate_limit_event` on nearly every turn, and almost always
+with `status: "allowed"` -- which only means the request was permitted. The
+studio turned every one of them into a notice under the running flow: "Claude
+Code reports its rate limit is allowed." It sat where the real warnings sit, in
+the same colour, in front of a user who could do nothing with it.
+
+`rateLimitNotice` in `coordinatorStream.ts` now returns `null` for `allowed`, so
+nothing is shown while nothing is limited. The statuses that do matter say which
+window ran out (5-hour or weekly) and when it comes back, instead of repeating
+the raw word; `rejected` says the flow cannot go on. An unrecognised status
+still reaches the user rather than being swallowed.
+
+The helper lives in the research module and not in `src/modules/agent/
+streamParser.ts`, where the event is parsed: that file belongs to Paperly
+Agent's safety boundary and does not change. The parsed event already carries
+`status`, `resetsAt` and `limitType`, so nothing had to.
+
 ### Two ways in, after the menu item was not found
 
 Assumption 6 below says the studio gets one plain menu entry and nothing else,

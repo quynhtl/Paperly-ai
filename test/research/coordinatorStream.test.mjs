@@ -14,6 +14,7 @@ import {
   createStageMapper,
   isResearchToolAllowed,
   mergeRunTotals,
+  rateLimitNotice,
 } from "../../src/modules/research/coordinatorStream.ts";
 
 function recorded(name) {
@@ -300,4 +301,30 @@ test("totals cope with a done event that reports nothing", () => {
   });
   const once = mergeRunTotals(NO_TOTALS, { type: "done", ok: true, costUsd: 0.5 });
   assert.equal(mergeRunTotals(once, { type: "done", ok: true }).costUsd, 0.5);
+});
+
+/* ------------------------------------------ what a rate-limit event is worth */
+
+test("the usual rate-limit event says nothing, because it is not news", () => {
+  // Claude Code emits one of these nearly every turn. The studio printed
+  // "Claude Code reports its rate limit is allowed" in warning yellow under a
+  // running flow, which reads like something went wrong.
+  assert.equal(rateLimitNotice({ status: "allowed", resetsAt: 1791051600, limitType: "five_hour" }), null);
+});
+
+test("a limit worth knowing about names the window and when it comes back", () => {
+  const warned = rateLimitNotice({ status: "allowed_warning", resetsAt: 1791051600, limitType: "five_hour" });
+  assert.match(warned, /Close to your 5-hour usage limit/);
+  assert.match(warned, /It resets at /);
+
+  const stopped = rateLimitNotice({ status: "rejected", resetsAt: 1791540000, limitType: "seven_day" });
+  assert.match(stopped, /^Your weekly usage limit is reached, so the flow cannot go on\./);
+  assert.match(stopped, /It resets at /);
+});
+
+test("an unknown status still reaches the user rather than being swallowed", () => {
+  const odd = rateLimitNotice({ status: "something_new" });
+  assert.match(odd, /something_new/);
+  // No reset time to show, and no empty sentence about one either.
+  assert.ok(!odd.includes("It resets at"));
 });

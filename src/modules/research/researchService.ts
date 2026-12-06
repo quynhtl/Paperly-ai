@@ -12,7 +12,7 @@ import { ENGINE_LABELS, getCliStatus } from "../agent/cli";
 import type { CliStatus } from "../agent/cli";
 import { endpointURL } from "../agent/endpoint";
 import { errorMessage, later, newUuid, randomHex } from "../agent/util";
-import { NO_TOTALS, mergeRunTotals } from "./coordinatorStream";
+import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
 import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
 import { flowCommand } from "./researchFlags";
 import { startFlow } from "./researchRunner";
@@ -671,9 +671,13 @@ function applyEvent(flow: ActiveFlow, event: CoordinatorEvent): void {
     case "retry":
       run.notices = [...run.notices, `Retrying (attempt ${event.attempt}).`];
       break;
-    case "rate_limit":
-      run.notices = [...run.notices, `Claude Code reports its rate limit is ${event.status}.`];
+    case "rate_limit": {
+      const notice = rateLimitNotice(event);
+      if (notice) {
+        run.notices = [...run.notices, notice];
+      }
       break;
+    }
     case "error":
       run.error = { kind: event.kind, message: event.message };
       break;
