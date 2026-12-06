@@ -38,6 +38,19 @@ const RESULT_LIMIT = 4000;
 const PLAN_LIMIT = 12000;
 
 /**
+ * The other exception: the list a scout reads to find out what it has already
+ * judged. Cut that one and nothing says so where it matters -- the scout simply
+ * does not see the older papers, scores them again, and the digest repeats
+ * itself. Measured on the second daily run of a real project: RESULT_LIMIT left
+ * room for ten rows out of twenty-nine, and the scout reported it could not
+ * tell whether its thirteen were repeats.
+ *
+ * Long for a tool result, still small against a flow: 16000 characters is about
+ * 4k tokens out of the 400k a flow is given.
+ */
+const DEDUP_LIMIT = 16000;
+
+/**
  * The lists in types.ts, repeated rather than imported: importing them would
  * give this file a runtime, which is what keeps it testable under Node. The
  * annotations are the guard -- dropping a kind or a status upstream fails the
@@ -225,14 +238,19 @@ function projectOf(
 /* --------------------------------------------------------------- results */
 
 /** One list, cut at the budget with the count of what was left out. */
-function listResult(header: string, entries: string[], empty: string): McpToolResult {
+function listResult(
+  header: string,
+  entries: string[],
+  empty: string,
+  limit = RESULT_LIMIT,
+): McpToolResult {
   if (!entries.length) {
     return { text: empty };
   }
   const shown: string[] = [];
   let used = header.length + 1;
   for (const entry of entries) {
-    if (used + entry.length + 1 > RESULT_LIMIT - 140) {
+    if (used + entry.length + 1 > limit - 140) {
       break;
     }
     shown.push(entry);
@@ -248,6 +266,57 @@ function listResult(header: string, entries: string[], empty: string): McpToolRe
 
 function cap(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}… (cut)` : text;
+}
+
+/**
+ * Which watch-profile timestamp a finished flow moves, if any.
+ *
+ * There were two records of when a flow last ran, and they never met:
+ * `project.lastRun[flow]`, which `set_last_run` wrote, and the watch profile's
+ * `lastDaily` / `lastWeekly`, which only `update_watch_profile` wrote with an
+ * explicit argument. Every flow file tells the coordinator to finish with
+ * `set_last_run`; it did, and `get_watch_profile` -- the first thing a watching
+ * flow reads, and what decides the `since` window -- still answered "never" on
+ * the second daily run of the same project.
+ *
+ * Spelling is taken loosely on purpose. The flow name arrives as free text from
+ * a model, and a near-miss here costs the next run its starting point without
+ * anything failing.
+ */
+export function watchStampFor(flow: string): "lastDaily" | "lastWeekly" | null {
+  const name = flow.trim().toLowerCase().replace(/^\//, "").replace(/_/g, "-");
+  if (name === "daily-digest" || name === "daily") {
+    return "lastDaily";
+  }
+  if (name === "weekly-citations" || name === "weekly") {
+    return "lastWeekly";
+  }
+  return null;
+}
+
+/**
+ * The form of a paper's id that the scholar tools understand, or null when this
+ * paper has none.
+ *
+ * The watch profile holds seed and core papers as ids of *this* state, because
+ * that is what every other state tool takes. Semantic Scholar has never heard
+ * of them: a real run passed them straight through and got "Semantic Scholar
+ * does not know that id" with nothing to try next, because no tool turns one
+ * into the other. `get_watch_profile` now prints both.
+ */
+export function scholarIdFor(source: PaperSource, sourceId: string): string | null {
+  const id = sourceId.trim();
+  if (!id) {
+    return null;
+  }
+  if (source === "arxiv") {
+    // arXiv ids are often stored with the version suffix; S2 wants it without.
+    return `arXiv:${id.replace(/v\d+$/, "")}`;
+  }
+  if (source === "s2") {
+    return /^\d+$/.test(id) ? `CorpusId:${id}` : id;
+  }
+  return null;
 }
 
 function brief(value: unknown, limit = 800): string {
@@ -335,8 +404,17 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
         project_id: PROJECT_ID,
         keywords: { type: "array", description: "Search phrases (array of strings)." },
         arxiv_categories: { type: "array", description: "arXiv categories such as cs.CL (array of strings)." },
-        seed_papers: { type: "array", description: "Paper ids from this state that define the topic (array of strings)." },
-        core_papers: { type: "array", description: "The papers whose citations the weekly flow follows (array of strings)." },
+        seed_papers: {
+          type: "array",
+          description:
+            "Paper ids from this state that define the topic (array of strings) — the ids upsert_paper returned, not " +
+            "arXiv or Semantic Scholar ids. get_watch_profile prints each one next to the id the scholar tools take.",
+        },
+        core_papers: {
+          type: "array",
+          description:
+            "The papers whose citations the weekly flow follows (array of strings), as ids from this state, like seed_papers.",
+        },
         followed_authors: { type: "array", description: "Author names worth following (array of strings)." },
         venues: { type: "array", description: "Venues worth sweeping (array of strings)." },
         last_daily: { type: "integer", description: "When the daily flow last ran, in milliseconds since the epoch." },
@@ -549,12 +627,19 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     title: "Read scored papers",
     description:
       "Papers this project has already scored, newest run first, with their scores and the paper's title. Read it before " +
-      "scoring: a paper that appears here has been judged and should not be judged again.",
+      "scoring: a paper that appears here has been judged and should not be judged again. The default answer is one short " +
+      "line per paper so the whole history fits; ask for detail \"full\" only when you need the scores broken out and the " +
+      "reason each was given, and expect that answer to be cut.",
     inputSchema: {
       type: "object",
       properties: {
         project_id: PROJECT_ID,
         since: { type: "integer", description: "Only runs at or after this time, in milliseconds since the epoch." },
+        detail: {
+          type: "string",
+          enum: ["brief", "full"],
+          description: "\"brief\" (the default): id, score and title. \"full\": the score parts, the label and the reason.",
+        },
       },
       additionalProperties: false,
     },
@@ -1281,17 +1366,42 @@ async function run(
         return { text: `Project ${id} has no watch profile yet. Write one with update_watch_profile.` };
       }
       const when = (value: number | null) => (value ? new Date(value).toISOString().slice(0, 16).replace("T", " ") : "never");
+
+      // Each seed and core paper with the id the scholar tools take, next to
+      // the state id every other tool takes. One run lost its recommendations
+      // by passing a state id to Semantic Scholar; there was no tool that could
+      // have told it the other form.
+      const papers = new Map((await store.getPapers(id)).map((paper) => [paper.id, paper]));
+      const withSource = (ids: string[]) => {
+        if (!ids.length) {
+          return "(none)";
+        }
+        return ids
+          .map((paperId) => {
+            const paper = papers.get(paperId);
+            if (!paper) {
+              return `${paperId} (not a paper in this project)`;
+            }
+            const outside = scholarIdFor(paper.source, paper.sourceId);
+            return `${paperId} (${outside ?? `${paper.source}, no id the scholar tools take`})`;
+          })
+          .join(", ");
+      };
+
       return {
         text: cap(
           [
             `Watch profile for ${id}`,
             `Keywords: ${profile.keywords.join(", ") || "(none)"}`,
             `arXiv categories: ${profile.arxivCategories.join(", ") || "(none)"}`,
-            `Seed papers: ${profile.seedPapers.join(", ") || "(none)"}`,
-            `Core papers: ${profile.corePapers.join(", ") || "(none)"}`,
+            `Seed papers: ${withSource(profile.seedPapers)}`,
+            `Core papers: ${withSource(profile.corePapers)}`,
             `Followed authors: ${profile.followedAuthors.join(", ") || "(none)"}`,
             `Venues: ${profile.venues.join(", ") || "(none)"}`,
             `Last daily: ${when(profile.lastDaily)}; last weekly: ${when(profile.lastWeekly)}`,
+            "",
+            "The id in brackets is the one the scholar tools take; the bare id is this state's. " +
+              "A paper with no bracketed id cannot be sent to Semantic Scholar at all.",
           ].join("\n"),
           RESULT_LIMIT,
         ),
@@ -1302,6 +1412,24 @@ async function run(
       const id = project();
       const flow = requiredText(args, "flow");
       await store.setLastRun(id, flow, requiredText(args, "summary"));
+
+      // And the watch profile, which is the copy the next run actually reads.
+      // See watchStampFor: writing only the project row left every digest
+      // starting from "never".
+      const stamp = watchStampFor(flow);
+      if (stamp) {
+        const profile = await store.getWatchProfile(id);
+        if (profile) {
+          const at = Date.now();
+          await store.updateWatchProfile(id, stamp === "lastDaily" ? { lastDaily: at } : { lastWeekly: at });
+          return {
+            text:
+              `Recorded this run of ${flow} on project ${id}, and moved the watch profile's ` +
+              `${stamp === "lastDaily" ? "last daily" : "last weekly"} time to now. ` +
+              `The next ${stamp === "lastDaily" ? "daily" : "weekly"} run starts from there.`,
+          };
+        }
+      }
       return { text: `Recorded this run of ${flow} on project ${id}.` };
     }
 
@@ -1439,10 +1567,31 @@ async function run(
     case "get_candidates": {
       const id = project();
       const since = optionalNumber(args, "since");
+      const full = optionalText(args, "detail") === "full";
       const candidates = await store.getCandidates(id, since);
       const titles = new Map((await store.getPapers(id)).map((paper) => [paper.id, paper]));
+      const header = `${candidates.length} scored paper(s)${since ? " in that window" : ""}:`;
+      const empty = "Nothing has been scored for this project yet.";
+
+      // The default is the short form, because the question this tool is asked
+      // is almost always "have I judged this one already?". At roughly 400
+      // characters a row the long form fitted ten papers into one answer, and a
+      // scout that reads ten of twenty-nine has no way to know it is repeating
+      // itself.
+      if (!full) {
+        return listResult(
+          header,
+          candidates.map(
+            (entry) =>
+              `${entry.paperId} ${entry.score} — ${cap(titles.get(entry.paperId)?.title ?? "(title not recorded)", 120)}`,
+          ),
+          empty,
+          DEDUP_LIMIT,
+        );
+      }
+
       return listResult(
-        `${candidates.length} scored paper(s)${since ? " in that window" : ""}:`,
+        header,
         candidates.map((entry) => {
           const paper = titles.get(entry.paperId);
           return (
@@ -1451,7 +1600,7 @@ async function run(
             `  ${cap(entry.reason, 240)}`
           );
         }),
-        "Nothing has been scored for this project yet.",
+        empty,
       );
     }
 

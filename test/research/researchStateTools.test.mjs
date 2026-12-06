@@ -12,6 +12,8 @@ import {
   RESEARCH_STATE_TOOLS,
   callResearchStateTool,
   createResearchStateHost,
+  scholarIdFor,
+  watchStampFor,
 } from "../../src/modules/research/mcp/researchStateTools.ts";
 
 const TOOLS_SOURCE = new URL("../../src/modules/research/mcp/researchStateTools.ts", import.meta.url);
@@ -745,4 +747,162 @@ test("outside a flow the trace is left empty rather than pointed somewhere wrong
   await call("log_experiment", { experiment_id: "exp_1" }, inFlow, dependencies);
   const [, , patch] = dependencies.store.calls.find((entry) => entry[0] === "logExperiment");
   assert.equal(patch.tracePath, undefined);
+});
+
+/* ---------------------------- one record of when a flow last ran */
+
+test("a flow name maps to the watch stamp it moves, spelled loosely", () => {
+  assert.equal(watchStampFor("daily-digest"), "lastDaily");
+  assert.equal(watchStampFor("/daily-digest"), "lastDaily");
+  assert.equal(watchStampFor("daily_digest"), "lastDaily");
+  assert.equal(watchStampFor(" Daily "), "lastDaily");
+  assert.equal(watchStampFor("weekly-citations"), "lastWeekly");
+  assert.equal(watchStampFor("weekly"), "lastWeekly");
+  // A flow that does not watch moves nothing.
+  assert.equal(watchStampFor("related-work"), null);
+  assert.equal(watchStampFor("experiment"), null);
+  assert.equal(watchStampFor(""), null);
+});
+
+test("set_last_run moves the timestamp the next digest actually reads", async () => {
+  const store = fakeStore({
+    getWatchProfile: () =>
+      Promise.resolve({
+        projectId: "p1",
+        keywords: [],
+        arxivCategories: [],
+        seedPapers: [],
+        corePapers: [],
+        followedAuthors: [],
+        venues: [],
+        lastDaily: null,
+        lastWeekly: null,
+      }),
+  });
+  const dependencies = deps({ store });
+  const before = Date.now();
+  const result = await call("set_last_run", { flow: "daily-digest", summary: "13 rows." }, inFlow, dependencies);
+
+  // Both records, not just the project row: the split between them is what
+  // left every digest starting from "never".
+  assert.ok(store.calls.some((entry) => entry[0] === "setLastRun"));
+  const update = store.calls.find((entry) => entry[0] === "updateWatchProfile");
+  assert.ok(update, "the watch profile has to be stamped too");
+  assert.ok(update[2].lastDaily >= before);
+  assert.equal(update[2].lastWeekly, undefined, "a daily run does not touch the weekly stamp");
+  assert.match(result.text, /last daily/);
+});
+
+test("a flow that does not watch leaves the watch profile alone", async () => {
+  const dependencies = deps();
+  await call("set_last_run", { flow: "related-work", summary: "Done." }, inFlow, dependencies);
+  assert.ok(!dependencies.store.calls.some((entry) => entry[0] === "updateWatchProfile"));
+});
+
+test("a project with no watch profile is not given an empty one by a finished flow", async () => {
+  // getWatchProfile answers null in the default fake.
+  const dependencies = deps();
+  const result = await call("set_last_run", { flow: "daily-digest", summary: "Done." }, inFlow, dependencies);
+  assert.ok(!dependencies.store.calls.some((entry) => entry[0] === "updateWatchProfile"));
+  assert.match(result.text, /Recorded this run/);
+});
+
+/* ------------------------------- the id Semantic Scholar understands */
+
+test("a paper's outside id is built only when there is one", () => {
+  assert.equal(scholarIdFor("arxiv", "2601.14192"), "arXiv:2601.14192");
+  // The version suffix is ours to drop: S2 rejects it.
+  assert.equal(scholarIdFor("arxiv", "2601.14192v2"), "arXiv:2601.14192");
+  assert.equal(scholarIdFor("s2", "123456"), "CorpusId:123456");
+  assert.equal(scholarIdFor("s2", "649def34f8be52c8b66281af98ae884c09aef38b"), "649def34f8be52c8b66281af98ae884c09aef38b");
+  assert.equal(scholarIdFor("library", "ABCD1234"), null);
+  assert.equal(scholarIdFor("manual", ""), null);
+});
+
+test("the watch profile prints the id a search tool takes next to the id the state takes", async () => {
+  const store = fakeStore({
+    getWatchProfile: () =>
+      Promise.resolve({
+        projectId: "p1",
+        keywords: ["agent memory"],
+        arxivCategories: ["cs.CL"],
+        seedPapers: ["pa1", "pa2", "gone"],
+        corePapers: [],
+        followedAuthors: [],
+        venues: [],
+        lastDaily: 1700000000000,
+        lastWeekly: null,
+      }),
+    getPapers: () =>
+      Promise.resolve([
+        { id: "pa1", projectId: "p1", source: "arxiv", sourceId: "2601.14192", title: "A", authors: [], venue: "", year: null, addedToLibrary: 0, url: "" },
+        { id: "pa2", projectId: "p1", source: "library", sourceId: "ZOT1", title: "B", authors: [], venue: "", year: null, addedToLibrary: 1, url: "" },
+      ]),
+  });
+  const result = await call("get_watch_profile", {}, inFlow, deps({ store }));
+
+  assert.match(result.text, /pa1 \(arXiv:2601\.14192\)/);
+  // A paper the scholar tools cannot be given says so rather than looking usable.
+  assert.match(result.text, /pa2 \(library, no id the scholar tools take\)/);
+  assert.match(result.text, /gone \(not a paper in this project\)/);
+  assert.match(result.text, /Last daily: 2023-11-14/);
+});
+
+/* -------------------------------------- the read that must not be cut */
+
+function scored(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `c${index}`,
+    projectId: "p1",
+    paperId: `pa${index}`,
+    score: 0.4,
+    relevance: 0.5,
+    quality: 0.3,
+    signal: 0.2,
+    reason: "R".repeat(240),
+    label: "preprint",
+    runAt: 1,
+  }));
+}
+
+function titled(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `pa${index}`,
+    projectId: "p1",
+    source: "arxiv",
+    sourceId: `2601.${index}`,
+    title: `Paper number ${index} with a title of an ordinary length`,
+    authors: [],
+    venue: "",
+    year: 2026,
+    addedToLibrary: 0,
+    url: "",
+  }));
+}
+
+test("the dedup read holds a whole project's history, where the long form held ten", async () => {
+  const store = fakeStore({
+    getCandidates: () => Promise.resolve(scored(60)),
+    getPapers: () => Promise.resolve(titled(60)),
+  });
+
+  const brief = await call("get_candidates", {}, inFlow, deps({ store }));
+  const shownBrief = brief.text.split("\n").filter((line) => /^pa\d+ /.test(line)).length;
+  assert.equal(shownBrief, 60, "every scored paper has to be in the answer, or dedup is a guess");
+  assert.ok(!/not shown/.test(brief.text));
+
+  const full = await call("get_candidates", { detail: "full" }, inFlow, deps({ store }));
+  const shownFull = full.text.split("\n").filter((line) => /^pa\d+ score /.test(line)).length;
+  assert.ok(shownFull < 15, `the long form is still capped (showed ${shownFull})`);
+  assert.match(full.text, /more not shown/);
+  assert.match(full.text, /rel 0\.5\/qual 0\.3/);
+});
+
+test("the short form still carries what a scout needs to recognise a paper", async () => {
+  const store = fakeStore({
+    getCandidates: () => Promise.resolve(scored(1)),
+    getPapers: () => Promise.resolve(titled(1)),
+  });
+  const result = await call("get_candidates", {}, inFlow, deps({ store }));
+  assert.match(result.text, /pa0 0\.4 — Paper number 0 with a title/);
 });

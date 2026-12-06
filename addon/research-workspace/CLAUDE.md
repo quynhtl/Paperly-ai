@@ -184,5 +184,13 @@ evidence that it was; without that, write what actually happened instead. The
 state is what the next flow reads, and a report that disagrees with it sends the
 user looking for something that is not there.
 
+**You cannot see the window, so do not describe it.** Not what it is showing,
+not how many rows are in it, not whether something you wrote has appeared. You
+write to the research state; what Paperly draws from that is its own business,
+and it is sitting in front of the user, who can see it and you cannot. A real
+run ended by reporting that the window "still shows all 13 new rows, plus the 29
+from this morning (42 in total)" — the window was showing 13, because it draws
+the newest scoring run and nothing else. Report what you wrote; let them look.
+
 No preamble, no restating the command. The window shows the user the stages
 already; your report is what they read when the flow is over.

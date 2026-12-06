@@ -441,6 +441,68 @@ and it survived every check so far. The window was opened, the endpoints were
 called, the tools were listed, a flow was run from a project created through
 the MCP tools -- and no test and no check ever typed into the form.
 
+### Four things the second real digest found
+
+The first run of a flow proves the flow runs. The second one, against a project
+that already had history, is what showed these.
+
+**Nothing was short of tokens.** The run used 45k of 400k and said so. Every
+truncation came from `RESULT_LIMIT = 4000`, a per-answer character cap in both
+tool files, which has nothing to do with the token budget. Worth writing down
+because the first reading of "16 of 100 returned" is that the model ran out of
+room, and raising the budget would have changed nothing.
+
+**`set_last_run` did not move the timestamp anything reads.** There were two
+records of when a flow last ran: `project.lastRun[flow]`, which `set_last_run`
+wrote, and the watch profile's `lastDaily` / `lastWeekly`, which only
+`update_watch_profile` wrote, and which `get_watch_profile` prints and a
+watching flow uses to pick its `since` window. Every flow file ends by telling
+the coordinator to call `set_last_run`; it did, twice, and the dev project's
+`watch_profile` row still had `last_daily` NULL. `set_last_run` now stamps the
+profile too, through the pure `watchStampFor`, and only for the flows that
+watch -- and only when a profile exists, so a `/draft` run does not conjure an
+empty one.
+
+**The dedup read was the one being cut.** `get_candidates` exists so a scout can
+see what it has already judged; its own description says a paper listed there
+"should not be judged again". Each row cost about 400 characters -- four scores,
+a label, a 160-character title and a 240-character reason -- so `RESULT_LIMIT`
+fitted ten rows. The scout read ten of twenty-nine and reported, correctly, that
+it could not tell whether its thirteen new papers were repeats. An incomplete
+answer here is invisible: nothing fails, the digest just repeats itself. The
+short form is now the default (`id score — title`, about 90 characters) under
+its own `DEDUP_LIMIT` of 16000, which is ~4k tokens out of a flow's 400k and
+holds a few hundred papers; `detail: "full"` still gives the old rows, still
+capped.
+
+**A seed paper could not be handed to Semantic Scholar at all.** The watch
+profile holds seed and core papers as ids of this state, because that is what
+every other state tool takes. The scout passed them to `s2_recommend` and got
+"Semantic Scholar does not know that id", with nothing to try next: no tool
+turned one form into the other. `get_watch_profile` now prints both, through the
+pure `scholarIdFor`. On the dev project the honest answer turned out to be that
+there is no other form -- all four seeds came from the user's library and carry
+a Zotero item key and nothing else:
+
+```
+Seed papers: bf4c7f94a85d0848 (library, no id the scholar tools take), …
+```
+
+which at least fails where it can be read, instead of in a 429 three stages
+later. Giving library papers a DOI or arXiv id is a separate piece of work.
+
+### The coordinator reported on a window it cannot see
+
+Its report ended: "the window still shows all 13 new rows, plus the 29 from this
+morning (42 in total)". The window was showing 13. `buildDigest` filters
+`candidate.runAt === newest`, and the harness measured `papers` dropping from 29
+to 13 the moment the new scoring run landed.
+
+It is the same failure the id rule in `CLAUDE.md` already guards against --
+writing down something plausible that no tool returned -- in a place the rule
+did not cover, because the window is not a tool. The coordinator template now
+says it plainly: you cannot see the window, so do not describe it.
+
 ### Two readable layers on top of each other
 
 The first daily digest with real results drew the run and the digest in the
