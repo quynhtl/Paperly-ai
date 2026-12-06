@@ -109,7 +109,8 @@ export function FlowRunner({
           aria-label={strings.flows[flow]}
           className="pr-argument"
           disabled={running}
-          onChange={(event) => onArgument(event.target.value)}
+          // onInput, not onChange: see the note at the top of ProjectPicker.
+          onInput={(event) => onArgument((event.target as HTMLInputElement).value)}
           placeholder={placeholder}
           value={argument}
         />

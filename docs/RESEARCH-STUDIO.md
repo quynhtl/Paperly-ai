@@ -409,6 +409,38 @@ refusing. And `contents` is the one string argument the tools file does not trim
   characters rather than checking it against a list of attacks. The bytes that
   land are the bytes on the card.
 
+### React's onChange does not fire for a textarea in this window
+
+Create stayed dimmed in front of a form with a name and a question typed into
+it, and nothing said why. The cause is not the form: in the studio window --
+a XUL window showing an XHTML document -- React's `onChange` fires for an
+`<input>` and never for a `<textarea>`.
+
+Measured, by logging both handlers and typing "hello" into the question:
+
+```
+raw onInput question="h"
+raw onInput question="he"
+raw onInput question="hel"
+raw onInput question="hell"
+raw onInput question="hello"
+```
+
+Five `onInput` events with the right value, and not one `onChange`. The name
+field, an `<input>`, got both. So `question` stayed `""` in state while the
+text sat in the DOM, `ready` was false, and Create was disabled under text the
+user could see. A controlled field only snaps back when something re-renders,
+which is why the text stayed put and the form looked fine.
+
+Every text field in the studio now listens for `onInput`, which is React's
+passthrough for the native event and fires for both kinds. `<select>` keeps
+`onChange`: it has no input event.
+
+Worth saying plainly: this was in the first thing anyone does in this window,
+and it survived every check so far. The window was opened, the endpoints were
+called, the tools were listed, a flow was run from a project created through
+the MCP tools -- and no test and no check ever typed into the form.
+
 ### Two ways in, after the menu item was not found
 
 Assumption 6 below says the studio gets one plain menu entry and nothing else,

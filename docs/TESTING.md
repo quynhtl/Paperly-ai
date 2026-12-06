@@ -642,11 +642,16 @@ else alone, and that its two MCP endpoints answer only with the right token.
    open a second window. The window opens at 1180×760 and the banner reads the
    Claude Code version and plan. Run and Create are dimmed until a project
    exists.
-2. The library window behind it is untouched: the Paperly AI column, its View
+2. **Type a name and a research question, by hand, and watch Create light up.**
+   Not through a script: this is the one step that found a bug no other check
+   could, because React's `onChange` never fires for the `<textarea>` in this
+   window. If Create stays dim under text you can see, the field's handler is
+   not reaching React state again.
+3. The library window behind it is untouched: the Paperly AI column, its View
    entry, the bot's View entry and the item-list columns are all as they were.
-3. Close it from its own Close button, open it again, close it. No second
+4. Close it from its own Close button, open it again, close it. No second
    window, and the menu entry stays.
-4. With the app still running, the endpoints answer on the local server:
+5. With the app still running, the endpoints answer on the local server:
 
    ```bash
    # 401 without the token, 404 for a path nobody registered

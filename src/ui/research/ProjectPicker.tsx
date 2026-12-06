@@ -5,6 +5,16 @@
 // nothing to run until there is one, which is why this sits at the top of the
 // window rather than behind a setting.
 
+// Every text field here listens for `onInput`, not `onChange`.
+//
+// Measured in the studio window, which is a XUL window showing an XHTML
+// document: React's `onChange` fires for the `<input>` and never for the
+// `<textarea>`. Typing "hello" into the question gave five `onInput` events
+// carrying "h", "he", "hel", "hell", "hello" and not one `onChange`, so the
+// state stayed empty while the text sat in the DOM, and Create stayed disabled
+// in front of a form that looked filled in. `onInput` is React's passthrough
+// for the native event and fires for both. A `<select>` keeps `onChange`: it
+// has no input event.
 import React from "react";
 import type { ProjectRecord, WatchProfile } from "../../modules/research/types";
 import { researchStrings } from "./researchStrings";
@@ -65,7 +75,7 @@ export function ProjectPicker({
             autoFocus
             className="pr-input"
             id="pr-new-name"
-            onChange={(event) => setName(event.target.value)}
+            onInput={(event) => setName((event.target as HTMLInputElement).value)}
             value={name}
           />
         </div>
@@ -76,7 +86,7 @@ export function ProjectPicker({
           <textarea
             className="pr-input pr-input--area"
             id="pr-new-question"
-            onChange={(event) => setQuestion(event.target.value)}
+            onInput={(event) => setQuestion((event.target as HTMLTextAreaElement).value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 submit();
