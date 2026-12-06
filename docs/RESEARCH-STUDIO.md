@@ -1150,6 +1150,81 @@ the profile's token they list 37 and 7 tools. `create_project` followed by
 `<profile>/paperly-research/state.sqlite`. Quitting left no `claude` process
 behind.
 
+## Phase 6: the scheduler
+
+A timer that starts `/daily-digest` at an hour the user picked, and
+`/weekly-citations` on a weekday they picked, for the project the window has
+selected. Nothing else may be scheduled: the other six flows either need an
+argument or cost too much to start without being asked for.
+
+### Off until it is asked for
+
+`agent.research.scheduleEnabled` defaults to `false`. What this feature does is
+start a CLI process nobody clicked a button for, so the default is the one where
+that does not happen, and a user who never switches it on gets no timer, no
+unattended run, and no second database file (the store is still opened lazily --
+the tick is the only thing that would open it, and it does not run).
+
+### What an unattended run may do: nothing outside the state
+
+`ActiveFlow` gained `unattended`, and `requestApproval` answers `queued` for
+such a run **immediately** rather than putting a card in front of a window
+nobody is looking at and waiting nine minutes for it to expire. So:
+
+- `add_to_library`, `add_note`, `scope`, `budget`, `choose_idea`,
+  `run_experiment`, `write_file`, `submit` -- all `queued`, all un-acted-on.
+- No shell, ever. A flow gets a run directory only when a `run_experiment` card
+  comes back `allowed`, and an unattended run cannot get `allowed` out of the
+  gate at all.
+- The cards are kept with `turnId: null` and drawn by `ApprovalQueue` the next
+  time the user opens the window, which is the behaviour that branch was written
+  for in phase 3 and had until now never been reachable.
+
+Writing the research state needs no approval and is unchanged: that is Paperly's
+own file, and it is the whole point of the run.
+
+### Deciding "is it due", and the three traps in it
+
+`src/modules/research/schedule.ts` is pure and has the whole decision. It
+compares the **most recent scheduled instant** against a baseline, rather than
+asking whether 24 hours have passed -- so a run by hand at lunchtime does not
+drag tomorrow's digest to lunchtime, and a clock change does not drift the hour.
+Every step walks the calendar with `setDate`/`setHours` instead of adding
+86_400_000, so a day that crosses a daylight-saving boundary is still one day
+and the run still lands at eight. `test/research/schedule.test.mjs` passes in
+`UTC`, `Pacific/Kiritimati`, `Pacific/Chatham`, `America/Sao_Paulo` and
+`Asia/Kathmandu`.
+
+The baseline is the latest of three things, and each one is there for a case
+that would otherwise misbehave:
+
+| | Why it is in the baseline |
+| --- | --- |
+| `watch.lastDaily` / `lastWeekly` | What the flow itself recorded, through `set_last_run` |
+| `scheduleSince` (pref) | Switching the schedule on at 2pm would otherwise find 8am already past and fire a digest within minutes of the user touching a checkbox. Changing the hour or the weekday resets it too: what they meant was "from now on, at three" |
+| `attempt` (in memory, per project) | **The loop guard.** The stamps are written by the Coordinator calling `set_last_run`; a Coordinator that died or forgot leaves them untouched, and without this the same run would be due again at the next tick, and the one after that |
+
+`attempt` is deliberately *not* persisted. Catching up across a restart is worth
+having -- an app opened at two in the afternoon runs the digest it missed, once,
+not once per day missed -- and the price is that a Coordinator which never
+records itself costs one extra run per app start. That case is reported rather
+than swallowed: if the stamp has not moved when an unattended run ends, the
+window says so, and says the flow will not be started again until the app
+restarts.
+
+### The tick
+
+First look two minutes after startup, every five minutes after that. A tick that
+starts a flow does not return until the flow ends, and the next tick is armed
+afterwards, so two unattended runs can never overlap. Five minutes of slack
+against the chosen hour is the accuracy; the alternative, a timer armed for the
+exact instant, breaks on sleep and on clock changes in ways this does not.
+
+A tick does nothing at all when the schedule is off, when a flow is already
+running, when there is no project, when the watch profile belongs to another
+project, or when `claude` is not installed -- and in that last case it says
+nothing, because the window already says it and a timer is not the place to
+complain every five minutes.
 ## TODO
 
 Phases 0–5 are built; 6 is not. What is left:

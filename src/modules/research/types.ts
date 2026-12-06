@@ -395,6 +395,17 @@ export interface ResearchSnapshot {
     plan?: string;
     problem?: string;
   };
+  /**
+   * The scheduler (Phase 6): what the user set, and the soonest unattended run
+   * it will start for the selected project. `next.at` of now means one is due
+   * and the next tick will take it.
+   */
+  schedule: {
+    enabled: boolean;
+    dailyHour: number;
+    weeklyDay: number;
+    next: { flow: FlowId; at: number } | null;
+  };
   /** A failure the window should say out loud rather than swallow. */
   problem: string | null;
 }

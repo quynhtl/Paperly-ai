@@ -121,6 +121,19 @@ export interface ResearchStrings {
     minutes(count: number): string;
     hours(count: number): string;
   };
+  /* schedule */
+  schedule: {
+    heading: string;
+    enable: string;
+    hourLabel: string;
+    dayLabel: string;
+    /** Sunday first, matching Date.getDay(). */
+    days: string[];
+    off: string;
+    next(flowName: string, when: string): string;
+    due(flowName: string): string;
+    gated: string;
+  };
   /* errors */
   problem: string;
   retry: string;
@@ -274,6 +287,17 @@ const en: ResearchStrings = {
     minutes: (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`,
     hours: (count: number) => `${count} ${count === 1 ? "hour" : "hours"}`,
   },
+  schedule: {
+    heading: "On a schedule",
+    enable: "Run flows while I am away",
+    hourLabel: "Daily digest at",
+    dayLabel: "Weekly citations on",
+    days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    off: "Off. Nothing runs unless you press Run.",
+    next: (flowName: string, when: string) => `Next: ${flowName}, ${when}.`,
+    due: (flowName: string) => `${flowName} is due; it starts at the next check.`,
+    gated: "Nothing leaves the research state while you are away: anything that needs your approval waits here for you.",
+  },
   problem: "Something went wrong",
   retry: "Try again",
   close: "Close",
@@ -389,6 +413,18 @@ const zh: ResearchStrings = {
     days: (count: number) => `${count} 天`,
     minutes: (count: number) => `${count} 分钟`,
     hours: (count: number) => `${count} 小时`,
+  },
+  schedule: {
+    ...en.schedule,
+    heading: "定时运行",
+    enable: "我离开时也运行流程",
+    hourLabel: "每日摘要时间",
+    dayLabel: "每周引用检查",
+    days: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+    off: "已关闭。只有你按下运行才会执行。",
+    next: (flowName: string, when: string) => `下一次：${flowName}，${when}。`,
+    due: (flowName: string) => `${flowName}已到时间，下一次检查时开始。`,
+    gated: "你不在时，任何东西都不会离开研究状态：需要你批准的事项会留在这里等你。",
   },
   problem: "出了点问题",
   retry: "重试",

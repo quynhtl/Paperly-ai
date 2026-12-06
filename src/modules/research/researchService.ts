@@ -11,6 +11,9 @@ import { getPref, setPref } from "../../utils/prefs";
 import { ENGINE_LABELS, getCliStatus } from "../agent/cli";
 import type { CliStatus } from "../agent/cli";
 import { endpointURL } from "../agent/endpoint";
+import { gateRoute } from "./gateRoute";
+import { dueFlow, nextRun, normalizeDay, normalizeHour, stampFromPref } from "./schedule";
+import type { ScheduleAttempts, SchedulePrefs, ScheduledFlow } from "./schedule";
 import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
 import { applyVerdict, latestPerPaper, newestRunPerFlow, verdictFor } from "./digest";
@@ -117,6 +120,152 @@ export function researchToken(): string {
   return token;
 }
 
+/* -------------------------------------------------------------- schedule */
+
+/** The first look after startup. The app has enough to do in its first minutes. */
+const SCHEDULE_FIRST_TICK_MS = 2 * 60_000;
+/** How often to look afterwards: five minutes of slack against the chosen hour. */
+const SCHEDULE_TICK_MS = 5 * 60_000;
+
+export function getResearchSchedule(): SchedulePrefs {
+  return {
+    enabled: getPref("agent.research.scheduleEnabled") === true,
+    dailyHour: normalizeHour(numberPref("agent.research.scheduleDailyHour", 8)),
+    weeklyDay: normalizeDay(numberPref("agent.research.scheduleWeeklyDay", 1)),
+    since: stampFromPref(getPref("agent.research.scheduleSince")),
+  };
+}
+
+/**
+ * Changing any of this restarts the clock from now (`since`).
+ *
+ * Without that, moving the hour from eight to three in the afternoon at two
+ * o'clock would make yesterday's three o'clock the most recent scheduled
+ * instant, and a digest would start within minutes of the user touching a
+ * dropdown. What they meant was "from now on, at three".
+ */
+export function setResearchSchedule(patch: {
+  enabled?: boolean;
+  dailyHour?: number;
+  weeklyDay?: number;
+}): void {
+  const before = getResearchSchedule();
+  if (patch.dailyHour !== undefined) {
+    setPref("agent.research.scheduleDailyHour", normalizeHour(patch.dailyHour));
+  }
+  if (patch.weeklyDay !== undefined) {
+    setPref("agent.research.scheduleWeeklyDay", normalizeDay(patch.weeklyDay));
+  }
+  if (patch.enabled !== undefined) {
+    setPref("agent.research.scheduleEnabled", patch.enabled);
+  }
+  const after = getResearchSchedule();
+  if (!after.enabled) {
+    setPref("agent.research.scheduleSince", "0");
+  } else if (
+    !before.enabled ||
+    before.since <= 0 ||
+    after.dailyHour !== before.dailyHour ||
+    after.weeklyDay !== before.weeklyDay
+  ) {
+    setPref("agent.research.scheduleSince", String(Date.now()));
+  }
+  if (getResearchSchedule().enabled) {
+    startSchedule();
+  } else {
+    stopSchedule();
+  }
+  notify(true);
+}
+
+/**
+ * When the service last *started* an unattended run, by project, for this
+ * session only. The loop guard: `watch.lastDaily` is written by the Coordinator
+ * calling `set_last_run`, and a Coordinator that died or forgot leaves it
+ * untouched, which would make the same run due again at every tick.
+ */
+const scheduleAttempts = new Map<string, ScheduleAttempts>();
+
+function attemptsFor(projectId: string): ScheduleAttempts {
+  return scheduleAttempts.get(projectId) || { daily: 0, weekly: 0 };
+}
+
+/** For the one sentence the window says when a scheduled run loses its stamp. */
+const SCHEDULED_LABELS: Record<ScheduledFlow, string> = {
+  "daily-digest": "daily digest",
+  "weekly-citations": "weekly citations",
+};
+
+let scheduleTimer: (() => void) | null = null;
+
+function startSchedule(): void {
+  if (scheduleTimer || !getResearchSchedule().enabled) {
+    return;
+  }
+  const arm = (ms: number) => {
+    scheduleTimer = later(() => {
+      scheduleTimer = null;
+      // A tick that starts a flow does not return until the flow ends, so the
+      // next one is armed afterwards rather than on a fixed wall clock. Two
+      // unattended runs can never overlap.
+      void scheduleTick().finally(() => {
+        if (getResearchSchedule().enabled) {
+          arm(SCHEDULE_TICK_MS);
+        }
+      });
+    }, ms);
+  };
+  arm(SCHEDULE_FIRST_TICK_MS);
+}
+
+function stopSchedule(): void {
+  scheduleTimer?.();
+  scheduleTimer = null;
+}
+
+async function scheduleTick(): Promise<void> {
+  const prefs = getResearchSchedule();
+  if (!prefs.enabled || prefs.since <= 0 || isFlowRunning()) {
+    return;
+  }
+  try {
+    await loadResearchState();
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return;
+  }
+  const projectId = currentProjectId();
+  const profile = watch;
+  if (!projectId || !profile || profile.projectId !== projectId) {
+    return;
+  }
+  const due = dueFlow(prefs, profile, attemptsFor(projectId), Date.now());
+  if (!due) {
+    return;
+  }
+  // No CLI, nothing to run. Said nowhere: the window already says it, and a
+  // timer is not the place to start complaining every five minutes.
+  const status = await getCliStatus("claude");
+  if (!status.path) {
+    return;
+  }
+  const weekly = due === "weekly-citations";
+  const stampBefore = weekly ? profile.lastWeekly : profile.lastDaily;
+  const attempts = attemptsFor(projectId);
+  scheduleAttempts.set(projectId, {
+    daily: weekly ? attempts.daily : Date.now(),
+    weekly: weekly ? Date.now() : attempts.weekly,
+  });
+  await runResearchFlow(due, "", { unattended: true });
+  const stampAfter = weekly ? (watch?.lastWeekly ?? null) : (watch?.lastDaily ?? null);
+  if (stampAfter === stampBefore) {
+    setResearchProblem(
+      `The scheduled ${SCHEDULED_LABELS[due]} run did not record itself, so Paperly will not start it ` +
+        "again until the app restarts. Run it by hand to see what went wrong.",
+    );
+  }
+}
+
 /* ------------------------------------------------------------- listeners */
 
 const listeners = new Set<() => void>();
@@ -174,6 +323,13 @@ interface ActiveFlow {
   stopRequested: boolean;
   /** Settles the MCP tool call that is waiting, by approval id. */
   approvals: Map<string, (answer: ApprovalRequest["status"] | "no_turn") => void>;
+  /**
+   * Started by the scheduler, with nobody watching. Every gate is answered
+   * `queued` at once rather than left blocking until it expires, so the run
+   * acts on nothing outside the research state and the user is asked when they
+   * next open the window.
+   */
+  unattended: boolean;
   lastEventAt: number;
   /** Summed across the flow's turns, not taken from the last one. */
   totals: RunTotals;
@@ -387,6 +543,23 @@ function approvalCard(request: {
   };
 }
 
+/** A card nobody can answer in this run: parked for the window to ask later. */
+function queueApproval(request: {
+  turnId: string;
+  projectId: string;
+  kind: ApprovalKind;
+  title: string;
+  detail: string;
+  payload: Record<string, unknown>;
+}): { answer: "queued" } {
+  const card = approvalCard(request);
+  card.status = "queued";
+  card.turnId = null;
+  queued = [...queued, card];
+  notify(true);
+  return { answer: "queued" };
+}
+
 /**
  * The gate, from the MCP tool's side. Resolves only once the user has answered
  * in the window -- or after APPROVAL_TIMEOUT_MS, which counts as no answer.
@@ -401,17 +574,24 @@ async function requestApproval(request: {
   gatesCommand?: boolean;
 }): Promise<{ answer: ApprovalRequest["status"] | "no_turn"; payload?: Record<string, unknown> }> {
   const flow = active;
-  if (!flow || flow.run.id !== request.turnId || flow.stopRequested) {
-    // An unattended run has nobody to ask: keep what it wanted so the studio
-    // can ask on the user's next visit, and tell it not to act now.
-    if (!flow) {
-      const card = approvalCard(request);
-      card.status = "queued";
-      card.turnId = null;
-      queued = [...queued, card];
-      notify(true);
-      return Promise.resolve({ answer: "queued" });
-    }
+  // Where this goes is decided in gateRoute.ts, which has a test per case: a
+  // run with nobody watching -- the flow has ended, or the scheduler started it
+  // while the user was away -- gets its request kept for the next visit and an
+  // answer that tells it not to act.
+  const route = gateRoute(
+    flow
+      ? {
+          turnId: flow.run.id,
+          stopRequested: flow.stopRequested,
+          unattended: flow.unattended,
+        }
+      : null,
+    request.turnId,
+  );
+  if (route === "queue") {
+    return Promise.resolve(queueApproval(request));
+  }
+  if (route === "no_turn" || !flow) {
     return Promise.resolve({ answer: "no_turn" });
   }
   const card = approvalCard(request);
@@ -776,7 +956,11 @@ export function isFlowRunning(): boolean {
   return Boolean(active && active.run.status === "running");
 }
 
-export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void> {
+export async function runResearchFlow(
+  flow: FlowId,
+  argument = "",
+  options: { unattended?: boolean } = {},
+): Promise<void> {
   if (!FLOW_IDS.includes(flow) || isFlowRunning()) {
     return;
   }
@@ -805,6 +989,7 @@ export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void
     process: null,
     stopRequested: false,
     approvals: new Map(),
+    unattended: options.unattended === true,
     lastEventAt: Date.now(),
     totals: NO_TOTALS,
   };
@@ -1077,7 +1262,22 @@ export function getResearchSnapshot(): ResearchSnapshot {
     filing,
     queued,
     cli: cliSnapshot(),
+    schedule: scheduleSnapshot(),
     problem,
+  };
+}
+
+function scheduleSnapshot(): ResearchSnapshot["schedule"] {
+  const prefs = getResearchSchedule();
+  const projectId = currentProjectId();
+  const profile = projectId && watch && watch.projectId === projectId ? watch : null;
+  return {
+    enabled: prefs.enabled,
+    dailyHour: prefs.dailyHour,
+    weeklyDay: prefs.weeklyDay,
+    // No project, or a profile belonging to another one: nothing to say about a
+    // next run rather than a guess from someone else's stamps.
+    next: profile && projectId ? nextRun(prefs, profile, attemptsFor(projectId), Date.now()) : null,
   };
 }
 
@@ -1114,6 +1314,9 @@ export function initResearch(): void {
     scholar: () => createScholarSearchHost(scholarDependencies()),
     token: researchToken,
   });
+  // Phase 6. Off unless the user switched it on, so a user who never asked for
+  // an unattended run has no timer and no second database file.
+  startSchedule();
 }
 
 let scholarDeps: ScholarDependencies | null = null;
@@ -1180,6 +1383,8 @@ async function fetchText(
 }
 
 export async function shutdownResearch(): Promise<void> {
+  stopSchedule();
+  scheduleAttempts.clear();
   stopResearchFlow();
   if (active) {
     closeApprovals(active);

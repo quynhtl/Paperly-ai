@@ -73,3 +73,17 @@ pref("extensions.zotero.zotero-webai.agent.research.budgetDigestPapers", 40);
 pref("extensions.zotero.zotero-webai.agent.research.budgetCouncilIdeas", 3);
 // Which project the studio opens on.
 pref("extensions.zotero.zotero-webai.agent.research.projectId", "");
+// The scheduler (Phase 6): off until the user asks for it, because what it
+// does is start a CLI process nobody clicked a button for. When it is on, an
+// unattended run answers every approval gate "queued" and acts on nothing.
+pref("extensions.zotero.zotero-webai.agent.research.scheduleEnabled", false);
+// An hour on the user's own clock, 0-23, and a weekday in Date.getDay()'s
+// numbering, 0 being Sunday.
+pref("extensions.zotero.zotero-webai.agent.research.scheduleDailyHour", 8);
+pref("extensions.zotero.zotero-webai.agent.research.scheduleWeeklyDay", 1);
+// When the schedule was switched on: a floor under every "last run" stamp, so
+// turning it on in the afternoon does not fire the morning it never saw.
+// A *string*, because a pref integer is 32-bit: Date.now() is 1.8e12 and
+// setIntPref silently wrapped it to 1236870272, which is 1970 -- and a floor in
+// 1970 is no floor at all. Measured in the running app, not in a test.
+pref("extensions.zotero.zotero-webai.agent.research.scheduleSince", "0");

@@ -2544,6 +2544,42 @@
   color: var(--pr-muted);
 }
 
+/* ------------------------------------------- Research Studio: schedule */
+/* The sidebar's last section, under the flow list: on/off, the hour, the
+   weekday, and a line about what happens next. Separated by a rule rather
+   than a gap, the way the project picker is. */
+.paperly-research .pr-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--pr-border);
+}
+.paperly-research .pr-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.paperly-research .pr-check input {
+  margin: 2px 0 0;
+  accent-color: var(--pr-accent);
+  flex: 0 0 auto;
+}
+.paperly-research .pr-schedule-next {
+  margin: 2px 0 0;
+  color: var(--pr-text);
+  font-weight: 600;
+}
+.paperly-research .pr-schedule-note {
+  margin: 0;
+  color: var(--pr-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 /* ---------------------------------------------- Research Studio: toolbar */
 /* The button beside the marketplace one in the collections toolbar. The
    stylesheet is loaded into the main window by hooks.ts, so these rules reach

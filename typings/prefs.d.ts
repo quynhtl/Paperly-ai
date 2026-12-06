@@ -55,6 +55,10 @@ declare namespace _ZoteroTypes {
       "agent.research.budgetDigestPapers": number;
       "agent.research.budgetCouncilIdeas": number;
       "agent.research.projectId": string;
+      "agent.research.scheduleEnabled": boolean;
+      "agent.research.scheduleDailyHour": number;
+      "agent.research.scheduleWeeklyDay": number;
+      "agent.research.scheduleSince": string;
     };
   }
 }

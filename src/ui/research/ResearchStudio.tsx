@@ -19,6 +19,7 @@ import {
   refreshResearchCli,
   runResearchFlow,
   selectResearchProject,
+  setResearchSchedule,
   stopResearchFlow,
   subscribeResearch,
 } from "../../modules/research/researchService";
@@ -32,6 +33,7 @@ import { DigestView } from "./DigestView";
 import { FlowRunner } from "./FlowRunner";
 import { ProjectPicker } from "./ProjectPicker";
 import { researchStrings } from "./researchStrings";
+import { SchedulePicker } from "./SchedulePicker";
 
 export interface ResearchStudioProps {
   theme: SidebarTheme;
@@ -252,6 +254,11 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
             papers={snapshot.corpus.length}
             running={running}
             selected={flow}
+          />
+          <SchedulePicker
+            isZh={isZh}
+            onChange={setResearchSchedule}
+            schedule={snapshot.schedule}
           />
         </aside>
 

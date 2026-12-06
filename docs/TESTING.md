@@ -730,6 +730,31 @@ A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in
 `RESEARCH-STUDIO.md` for that.
 
+#### The scheduler
+
+Off by default, so the first thing to check is that it is off.
+
+1. With a fresh profile, the sidebar's last section reads **On a schedule**,
+   the checkbox is clear, and the line under it says nothing runs unless you
+   press Run. No `claude` process starts, ever, however long the app is left
+   open.
+2. Tick the checkbox. Two dropdowns appear -- an hour and a weekday -- and a
+   line saying which flow is next and when. The note under them has to say that
+   nothing leaves the research state while you are away; that sentence is the
+   feature's promise and a switch that starts an AI process has to make it.
+3. **Set the hour to one that has already passed today and watch nothing
+   happen.** This is the step worth doing by hand: changing the hour resets
+   `scheduleSince` to now, so the instant that just passed is covered and no
+   digest starts. If one starts within five minutes of you touching the
+   dropdown, the `since` floor is broken.
+4. To watch it actually fire, set the hour to the next one coming up, leave the
+   window open, and wait. Within five minutes of the hour the flow list shows
+   `Daily digest` running on its own.
+5. **Close the studio window while that run is going.** Let it finish, then
+   open the window again: anything it wanted -- a paper for the library, a note
+   -- is in the **Waiting on you** queue, not done. Nothing was added to the
+   library.
+6. Untick the checkbox. The dropdowns go, and the next-run line goes with them.
 ## Debugging
 
 Zotero launches with `-jsconsole`; errors appear there. The launcher also writes
