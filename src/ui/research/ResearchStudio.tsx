@@ -10,7 +10,10 @@ import React from "react";
 import { INSTALL_COMMANDS } from "../../modules/agent/cli";
 import {
   answerResearchApproval,
+  clearDigestFeedback,
   createResearchProject,
+  dismissFilingReport,
+  fileKeptToLibrary,
   getResearchSnapshot,
   recordDigestFeedback,
   refreshResearchCli,
@@ -19,10 +22,12 @@ import {
   stopResearchFlow,
   subscribeResearch,
 } from "../../modules/research/researchService";
+import { coverageFor } from "../../modules/research/coverage";
 import type { FlowId, ResearchSnapshot } from "../../modules/research/types";
-import { FLOW_IDS } from "../../modules/research/types";
+import { FLOW_IDS, SCORING_FLOWS } from "../../modules/research/types";
 import type { SidebarTheme } from "../theme";
 import { ApprovalQueue } from "./ApprovalGate";
+import { CorpusView } from "./CorpusView";
 import { DigestView } from "./DigestView";
 import { FlowRunner } from "./FlowRunner";
 import { ProjectPicker } from "./ProjectPicker";
@@ -114,16 +119,25 @@ function CliBanner({ snapshot, isZh }: { snapshot: ResearchSnapshot; isZh: boole
   );
 }
 
+/**
+ * What the side nav can be showing. "corpus" is not a flow and starts nothing:
+ * it is the project's whole scored history, which no flow owns.
+ */
+type Pane = FlowId | "corpus";
+
 function FlowList({
   isZh,
   selected,
   running,
+  papers,
   onSelect,
 }: {
   isZh: boolean;
-  selected: FlowId;
+  selected: Pane;
   running: FlowId | null;
-  onSelect: (flow: FlowId) => void;
+  /** How many papers the corpus holds, so the tab says whether it is worth opening. */
+  papers: number;
+  onSelect: (pane: Pane) => void;
 }) {
   const strings = researchStrings(isZh);
   return (
@@ -140,6 +154,15 @@ function FlowList({
           {flow === running ? <span className="pr-dot pr-dot--ok" /> : null}
         </button>
       ))}
+      <button
+        aria-current={selected === "corpus" ? "true" : undefined}
+        className={selected === "corpus" ? "pr-flow pr-flow--on pr-flow--aside" : "pr-flow pr-flow--aside"}
+        onClick={() => onSelect("corpus")}
+        type="button"
+      >
+        <span className="pr-flow-name">{strings.corpus.tab}</span>
+        {papers ? <span className="pr-flow-count">{papers}</span> : null}
+      </button>
     </nav>
   );
 }
@@ -147,7 +170,7 @@ function FlowList({
 export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioProps) {
   const snapshot = useResearch();
   const strings = researchStrings(isZh);
-  const [flow, setFlow] = React.useState<FlowId>("new-project");
+  const [flow, setFlow] = React.useState<Pane>("new-project");
   const [argument, setArgument] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
@@ -157,6 +180,9 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
 
   // A flow that is running is the one worth looking at.
   const running = snapshot.run?.status === "running" ? snapshot.run.flow : null;
+  // "corpus" is a pane, not a flow: everything below that starts or reports a
+  // run needs the flow, and there is none while it is open.
+  const openFlow: FlowId | null = flow === "corpus" ? null : flow;
   React.useEffect(() => {
     if (running) {
       setFlow(running);
@@ -164,6 +190,7 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
   }, [running]);
 
   const canRun =
+    Boolean(openFlow) &&
     Boolean(snapshot.projectId) &&
     snapshot.cli.installed &&
     snapshot.cli.signedIn !== false &&
@@ -175,12 +202,19 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
   };
 
   const run = () => {
+    if (!openFlow) {
+      return;
+    }
     setBusy(true);
-    void runResearchFlow(flow, argument).finally(() => setBusy(false));
+    void runResearchFlow(openFlow, argument).finally(() => setBusy(false));
   };
 
   // The flow the panel is showing, or nothing when a different one last ran.
   const shown = snapshot.run && snapshot.run.flow === flow ? snapshot.run : null;
+  // Recomputed on every render rather than remembered: "the last nineteen
+  // minutes" is only true for as long as it is on screen.
+  const coverage = openFlow ? coverageFor(openFlow, snapshot.watch, Date.now()) : null;
+  const flowNames = Object.fromEntries(FLOW_IDS.map((id) => [id, strings.flows[id]]));
 
   return (
     <div className="paperly-research" style={themeVariables(theme, isDark)}>
@@ -212,7 +246,13 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
             projects={snapshot.projects}
             watch={snapshot.watch}
           />
-          <FlowList isZh={isZh} onSelect={setFlow} running={running} selected={flow} />
+          <FlowList
+            isZh={isZh}
+            onSelect={setFlow}
+            papers={snapshot.corpus.length}
+            running={running}
+            selected={flow}
+          />
         </aside>
 
         <main className="pr-main">
@@ -224,30 +264,50 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
             onAnswer={answerResearchApproval}
           />
 
-          <FlowRunner
-            argument={argument}
-            canRun={canRun && !busy}
-            flow={flow}
-            isZh={isZh}
-            onAnswerApproval={answerResearchApproval}
-            onArgument={setArgument}
-            onRun={run}
-            onStop={stopResearchFlow}
-            run={shown}
-          />
+          {openFlow ? (
+            <FlowRunner
+              argument={argument}
+              canRun={canRun && !busy}
+              coverage={coverage}
+              flow={openFlow}
+              isZh={isZh}
+              onAnswerApproval={answerResearchApproval}
+              onArgument={setArgument}
+              onRun={run}
+              onStop={stopResearchFlow}
+              run={shown}
+            />
+          ) : null}
 
-          {flow === "daily-digest" ||
-          flow === "weekly-citations" ||
-          flow === "conference-sweep" ? (
+          {openFlow && SCORING_FLOWS.includes(openFlow) ? (
             <DigestView
               // This flow's own newest run. The three watching flows used to
               // share one list -- whichever of them had run last -- so two of
               // them were always showing a third one's answer.
-              entries={snapshot.digest.filter((entry) => entry.candidate.flow === flow)}
-              flowName={strings.flows[flow]}
+              entries={snapshot.digest.filter((entry) => entry.candidate.flow === openFlow)}
+              flowName={strings.flows[openFlow]}
               isZh={isZh}
               onFeedback={recordDigestFeedback}
               onOpen={(url) => Zotero.launchURL(url)}
+              onUndo={clearDigestFeedback}
+              run={snapshot.runs.find((entry) => entry.flow === openFlow) ?? null}
+            />
+          ) : null}
+
+          {flow === "corpus" ? (
+            <CorpusView
+              entries={snapshot.corpus}
+              filing={snapshot.filing}
+              flowNames={flowNames}
+              isZh={isZh}
+              onDismissFiling={dismissFilingReport}
+              onFeedback={recordDigestFeedback}
+              onFile={() => void fileKeptToLibrary()}
+              onOpen={(url) => Zotero.launchURL(url)}
+              onUndo={clearDigestFeedback}
+              projectName={
+                snapshot.projects.find((entry) => entry.id === snapshot.projectId)?.name ?? ""
+              }
             />
           ) : null}
         </main>

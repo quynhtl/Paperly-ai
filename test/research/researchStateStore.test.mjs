@@ -41,6 +41,7 @@ const TABLES = [
   "decisions",
   "watch_profile",
   "candidates",
+  "scoring_runs",
   "feedback",
   "forum_posts",
   "elo",
@@ -81,6 +82,18 @@ test("a paper's identity is (project, source, source id), uniquely", () => {
   const unique = statementsFor("papers").find((statement) => statement.startsWith("CREATE UNIQUE INDEX"));
   assert.ok(unique, "papers needs a unique index for upsertPaper to key on");
   assert.match(unique, /ON papers \(project_id, source, source_id\)/);
+});
+
+test("a scoring run is one row per (project, flow, run), so a rerun cannot double it", () => {
+  // This table exists so that a run which scored nothing is still a run. The
+  // key has to be the run itself: Paperly writes the row when the flow starts
+  // and updates it when the flow ends, and a second write must be that update
+  // rather than a second run the window would then draw as the newest one.
+  const table = statementsFor("scoring_runs").find((statement) => statement.startsWith("CREATE TABLE"));
+  assert.match(table, /PRIMARY KEY \(project_id, flow, run_at\)/);
+  assert.match(table, /status TEXT NOT NULL/);
+  // Nullable: a run that is still going has not ended.
+  assert.match(table, /ended_at INTEGER(?!\s+NOT NULL)/);
 });
 
 test("the watch profile is one row per project, and the clusters one blob per project", () => {

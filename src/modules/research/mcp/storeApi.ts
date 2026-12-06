@@ -27,6 +27,7 @@ import type {
   ProjectBudget,
   ProjectRecord,
   ProjectScope,
+  ScoringRun,
   WatchProfile,
 } from "../types";
 
@@ -182,7 +183,7 @@ export interface ResearchStateStore {
    * there was one. The noise gate reads the rows back and throws some away; it
    * had nothing to throw them away with, so a digest could only ever grow.
    */
-  dropCandidate(projectId: string, paperId: string): Promise<boolean>;
+  dropCandidate(projectId: string, paperId: string, inRun?: number): Promise<boolean>;
   /**
    * Corrects a paper in place, identity included.
    *
@@ -200,8 +201,25 @@ export interface ResearchStateStore {
     projectId: string,
     paperId: string,
     patch: Partial<Pick<CandidateRecord, "score" | "relevance" | "quality" | "signal" | "reason" | "label">>,
+    inRun?: number,
   ): Promise<CandidateRecord | null>;
+  /**
+   * Records that a scoring flow started, so an empty run is still a run.
+   * Paperly calls this, not the model: the run belongs to whoever started it.
+   */
+  startScoringRun(projectId: string, flow: string, runAt: number): Promise<void>;
+  endScoringRun(
+    projectId: string,
+    flow: string,
+    runAt: number,
+    status: ScoringRun["status"],
+    endedAt: number,
+  ): Promise<void>;
+  /** Every recorded run of this project's scoring flows, newest first. */
+  getScoringRuns(projectId: string): Promise<ScoringRun[]>;
   recordFeedback(projectId: string, paperId: string, kept: boolean): Promise<void>;
+  /** Takes a verdict back to undecided. The user's own undo, not a new verdict. */
+  clearFeedback(projectId: string, paperId: string): Promise<void>;
   /** Source ids of papers the user has dropped: S2's negative examples. */
   getNegativeIds(projectId: string): Promise<string[]>;
   getPositiveIds(projectId: string): Promise<string[]>;
@@ -271,12 +289,17 @@ export interface ResearchToolDependencies {
   store: ResearchStateStore;
   version: string;
   /**
-   * Which flow Paperly started this run for, from the run id. The window shows
-   * each watching flow its own newest scoring run, and this is where that
-   * belonging is decided -- by Paperly, which started the run, rather than by
-   * the model, which could put a row in any tab it liked.
+   * Which flow Paperly started this run for, and when, from the run id. The
+   * window shows each watching flow its own newest scoring run, and this is
+   * where that belonging is decided -- by Paperly, which started the run,
+   * rather than by the model, which could put a row in any tab it liked.
+   *
+   * `runAt` is the same stamp for every row the run writes, and the same stamp
+   * the run itself was recorded under, so a scout that writes its scores in
+   * two batches still writes one run. Before this the stamp was taken at each
+   * call, and the second batch quietly became a newer run that hid the first.
    */
-  flowOf?(turnId: string): string | null;
+  runOf?(turnId: string): { flow: string; runAt: number } | null;
   requestApproval(request: {
     turnId: string;
     projectId: string;

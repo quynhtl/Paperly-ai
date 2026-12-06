@@ -62,18 +62,64 @@ export interface ResearchStrings {
   /* digest */
   digest: {
     heading: string;
+    /** Which run this list is, so a digest is never mistaken for a fresh one. */
+    ran(when: string, papers: number): string;
+    /** The flow ran and scored nothing, which is an answer, not an empty pane. */
+    ranEmpty(flowName: string, when: string): string;
     /** Named per flow: each one now shows only its own newest run. */
     empty(flowName: string): string;
     keep: string;
     drop: string;
     kept: string;
     dropped: string;
+    /** Takes a verdict back, in either direction. */
+    undo: string;
+    /** On a paper already filed, so undo cannot be read as "remove it". */
+    inLibrary: string;
+    undoKeepsLibrary: string;
     score: string;
     relevance: string;
     quality: string;
     signal: string;
     why: string;
     openSource: string;
+  };
+  /* all papers */
+  corpus: {
+    tab: string;
+    heading: string;
+    empty: string;
+    /** "84 papers, 3 kept". */
+    count(papers: number, kept: number): string;
+    /** How many runs scored this paper; only shown above one. */
+    times(runs: number): string;
+    /** Which flow's run last scored it, or that it predates the record. */
+    beforeFlows: string;
+    filters: { all: string; kept: string; dropped: string; unjudged: string };
+  };
+  /* kept papers -> the user's own library */
+  library: {
+    add(count: number): string;
+    confirmTitle(count: number): string;
+    confirmBody(path: string): string;
+    confirmAdd: string;
+    cancel: string;
+    busy: string;
+    filed(created: number, existing: number, path: string): string;
+    failed(titles: string[]): string;
+    dismiss: string;
+  };
+  /* the window a watching flow will cover */
+  coverage: {
+    lastRun(when: string): string;
+    /** "This run would cover the last 19 minutes." */
+    willCover(window: string): string;
+    /** Below the warning: pick a longer window instead. */
+    cover: string;
+    sinceLast: string;
+    days(count: number): string;
+    minutes(count: number): string;
+    hours(count: number): string;
   };
   /* errors */
   problem: string;
@@ -167,17 +213,66 @@ const en: ResearchStrings = {
   },
   digest: {
     heading: "Digest",
+    ran: (when: string, papers: number) =>
+      `From the run at ${when} · ${papers} ${papers === 1 ? "paper" : "papers"}`,
+    ranEmpty: (flowName: string, when: string) =>
+      `${flowName} ran at ${when} and found nothing new. That is the answer, not an empty page: ` +
+      "everything it saw had already been scored, or did not survive the noise gate.",
     empty: (flowName: string) => `Nothing scored yet. Run ${flowName.toLowerCase()}.`,
     keep: "Keep",
     drop: "Not for me",
     kept: "Kept",
     dropped: "Dropped",
+    undo: "Undo",
+    inLibrary: "In My Library",
+    undoKeepsLibrary: "Undoing this leaves the paper in your library; remove it there if you want it gone.",
     score: "Score",
     relevance: "Relevance",
     quality: "Quality",
     signal: "For you",
     why: "Why",
     openSource: "Open at the source",
+  },
+  corpus: {
+    tab: "All papers",
+    heading: "All papers",
+    empty: "No paper has been scored in this project yet.",
+    count: (papers: number, kept: number) =>
+      `${papers} ${papers === 1 ? "paper" : "papers"}, ${kept} kept`,
+    times: (runs: number) => `scored in ${runs} runs`,
+    beforeFlows: "before Paperly recorded flows",
+    filters: { all: "All", kept: "Kept", dropped: "Not for me", unjudged: "Undecided" },
+  },
+  library: {
+    add: (count: number) => `Add ${count} kept ${count === 1 ? "paper" : "papers"} to My Library`,
+    confirmTitle: (count: number) =>
+      `Add ${count} ${count === 1 ? "paper" : "papers"} to My Library?`,
+    confirmBody: (path: string) =>
+      `They go in **${path}**, tagged \`Paperly: kept\` and with the flow that found them, ` +
+      "each with a short note saying why it was kept. A paper you already have is filed there " +
+      "rather than copied, and no PDF is downloaded. Nothing is ever removed.",
+    confirmAdd: "Add to My Library",
+    cancel: "Cancel",
+    busy: "Adding…",
+    filed: (created: number, existing: number, path: string) =>
+      [
+        `Added ${created} to ${path}`,
+        existing ? `${existing} already in your library were filed there too` : "",
+      ]
+        .filter(Boolean)
+        .join("; ") + ".",
+    failed: (titles: string[]) =>
+      `${titles.length} could not be added: ${titles.join("; ")}`,
+    dismiss: "Dismiss",
+  },
+  coverage: {
+    lastRun: (when: string) => `Last run ${when}.`,
+    willCover: (window: string) => `This run would cover the last ${window}.`,
+    cover: "Cover instead",
+    sinceLast: "Since the last run",
+    days: (count: number) => `${count} days`,
+    minutes: (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`,
+    hours: (count: number) => `${count} ${count === 1 ? "hour" : "hours"}`,
   },
   problem: "Something went wrong",
   retry: "Try again",
@@ -242,17 +337,58 @@ const zh: ResearchStrings = {
   digest: {
     ...en.digest,
     heading: "摘要",
+    ran: (when: string, papers: number) => `来自 ${when} 那次运行 · ${papers} 篇`,
+    ranEmpty: (flowName: string, when: string) =>
+      `${flowName}在 ${when} 运行过，没有发现新论文。这就是结果，而不是页面出错：它看到的都已评过分，或者没能通过噪声闸。`,
     empty: (flowName: string) => `还没有评分。请运行${flowName}。`,
     keep: "保留",
     drop: "不适合我",
     kept: "已保留",
     dropped: "已丢弃",
+    undo: "撤销",
+    inLibrary: "已在我的文库",
+    undoKeepsLibrary: "撤销不会把论文从文库里拿走；真要删请在文库里删。",
     score: "总分",
     relevance: "相关性",
     quality: "质量",
     signal: "对你的意义",
     why: "原因",
     openSource: "在来源处打开",
+  },
+  corpus: {
+    ...en.corpus,
+    tab: "全部论文",
+    heading: "全部论文",
+    empty: "这个项目还没有给任何论文评过分。",
+    count: (papers: number, kept: number) => `${papers} 篇，已保留 ${kept} 篇`,
+    times: (runs: number) => `被 ${runs} 次运行评过分`,
+    beforeFlows: "在 Paperly 记录流程之前",
+    filters: { all: "全部", kept: "已保留", dropped: "不适合我", unjudged: "未决定" },
+  },
+  library: {
+    ...en.library,
+    add: (count: number) => `把 ${count} 篇已保留的论文加入我的文库`,
+    confirmTitle: (count: number) => `把 ${count} 篇论文加入我的文库？`,
+    confirmBody: (path: string) =>
+      `它们会放进 **${path}**，带上 \`Paperly: kept\` 标签和找到它们的流程标签，` +
+      "每篇附一条简短的说明，写清楚当初为什么保留。文库里已有的论文只会被归入该分类，不会复制一份，也不会下载 PDF。任何东西都不会被删除。",
+    confirmAdd: "加入我的文库",
+    cancel: "取消",
+    busy: "正在加入…",
+    filed: (created: number, existing: number, path: string) =>
+      `已加入 ${created} 篇到 ${path}${existing ? `；另有 ${existing} 篇原本就在文库里，一并归类` : ""}。`,
+    failed: (titles: string[]) => `${titles.length} 篇没能加入：${titles.join("；")}`,
+    dismiss: "知道了",
+  },
+  coverage: {
+    ...en.coverage,
+    lastRun: (when: string) => `上次运行：${when}。`,
+    willCover: (window: string) => `这次运行只会覆盖最近 ${window}。`,
+    cover: "改为覆盖",
+    sinceLast: "自上次运行以来",
+    days: (count: number) => `${count} 天`,
+    minutes: (count: number) => `${count} 分钟`,
+    hours: (count: number) => `${count} 小时`,
   },
   problem: "出了点问题",
   retry: "重试",

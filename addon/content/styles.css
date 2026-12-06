@@ -2263,6 +2263,134 @@
   margin-top: 10px;
 }
 
+/* The digest's heading says which run it is drawing. Without that line a list
+   of papers reads as "the current state of things", and is then quietly wrong
+   as soon as another run happens. */
+.paperly-research .pr-digest-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.paperly-research .pr-digest-run {
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* All papers: the verdict filter. */
+.paperly-research .pr-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.paperly-research .pr-filter {
+  padding: 2px 9px;
+  border: 1px solid var(--pr-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+.paperly-research .pr-filter:hover {
+  background: var(--pr-hover);
+}
+.paperly-research .pr-filter--on {
+  border-color: var(--pr-accent);
+  background: var(--pr-accent-soft);
+  color: var(--pr-text);
+}
+.paperly-research .pr-paper-note {
+  margin-top: 2px;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* How far back the next run would look, and the chips that widen it. Denser
+   than a banner on purpose: it is context for a button, not a warning. */
+.paperly-research .pr-coverage {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+.paperly-research .pr-coverage--short {
+  padding: 6px 8px;
+  border: 1px solid var(--pr-warn-border);
+  border-radius: 9px;
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-text);
+}
+.paperly-research .pr-coverage-text {
+  flex: 1 1 24ch;
+  min-width: 0;
+}
+.paperly-research .pr-coverage-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.paperly-research .pr-coverage .pr-chip {
+  background: transparent;
+  color: inherit;
+}
+.paperly-research .pr-coverage .pr-chip:hover:not(:disabled) {
+  background: var(--pr-hover);
+}
+.paperly-research .pr-chip--on {
+  border-color: var(--pr-accent);
+  background: var(--pr-accent-soft);
+  color: var(--pr-text);
+}
+
+/* A verdict and the way back out of it. The marker says the paper is already
+   in the library, so Undo cannot be read as "take it out again". */
+.paperly-research .pr-paper-filed {
+  padding: 1px 7px;
+  border: 1px solid var(--pr-border);
+  border-radius: 999px;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+
+/* Adding kept papers to the library: one button, one card, one answer. */
+.paperly-research .pr-corpus-file {
+  margin-bottom: 8px;
+}
+.paperly-research .pr-corpus-filed {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+.paperly-research .pr-corpus-filed .pr-banner-help {
+  flex: 1 1 100%;
+}
+
+/* The All papers tab is not a flow: it starts nothing, so it sits apart from
+   the eight that do. */
+.paperly-research .pr-flow--aside {
+  margin-top: 8px;
+  border-top: 1px solid var(--pr-border);
+  padding-top: 10px;
+  border-radius: 0;
+}
+.paperly-research .pr-flow-count {
+  flex: 0 0 auto;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .paperly-research .pr-digest-list {
   display: flex;
   flex-direction: column;

@@ -33,6 +33,7 @@ import type {
   ProjectBudget,
   ProjectRecord,
   ProjectScope,
+  ScoringRun,
   WatchProfile,
 } from "../types";
 import type {
@@ -209,6 +210,19 @@ export const RESEARCH_SCHEMA: string[] = [
     run_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS candidates_run ON candidates (project_id, run_at)`,
+  // That a scoring flow ran, which is not the same as that it scored anything.
+  // A run whose rows the noise gate dropped leaves no candidate behind, and
+  // without this row the window would draw the run before it as if it were
+  // today's -- which is exactly what it did until this table existed.
+  `CREATE TABLE IF NOT EXISTS scoring_runs (
+    project_id TEXT NOT NULL,
+    flow TEXT NOT NULL,
+    run_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    status TEXT NOT NULL,
+    PRIMARY KEY (project_id, flow, run_at)
+  )`,
+  `CREATE INDEX IF NOT EXISTS scoring_runs_project ON scoring_runs (project_id, run_at)`,
   // The user's verdict on one paper, not a history: a later keep replaces an
   // earlier drop, and S2 wants the current answer.
   `CREATE TABLE IF NOT EXISTS feedback (
@@ -534,6 +548,16 @@ function candidateFrom(row: Row): CandidateRecord {
   };
 }
 
+function scoringRunFrom(row: Row): ScoringRun {
+  return {
+    projectId: String(row.project_id),
+    flow: String(row.flow ?? ""),
+    runAt: Number(row.run_at) || 0,
+    endedAt: row.ended_at === null || row.ended_at === undefined ? null : Number(row.ended_at),
+    status: String(row.status ?? "done") as ScoringRun["status"],
+  };
+}
+
 function forumPostFrom(row: Row): ForumPost {
   return {
     id: String(row.id),
@@ -617,6 +641,23 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
   };
   const run = async (sql: string, params?: Array<string | number | null>): Promise<void> => {
     await db.queryAsync(sql, params);
+  };
+
+  /**
+   * The project's newest scoring run, counting runs that scored nothing. The
+   * fallback for a call that arrives with no run of its own: an endpoint call
+   * outside a flow, or a build before Paperly recorded runs.
+   */
+  const newestRunOf = async (projectId: string): Promise<number> => {
+    const found = await one(
+      `SELECT MAX(at) AS at FROM (
+         SELECT MAX(run_at) AS at FROM candidates WHERE project_id=?
+         UNION ALL
+         SELECT MAX(run_at) AS at FROM scoring_runs WHERE project_id=?
+       )`,
+      [projectId, projectId],
+    );
+    return found ? Number(found.at ?? 0) || 0 : 0;
   };
 
   /** The row for (source, sourceId), inserted on first sight. */
@@ -987,14 +1028,19 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
     },
 
     /**
-     * The newest run only. A candidate is one paper's score in one scoring run,
-     * and the gate that drops a row is judging the run that just happened; the
+     * One run only. A candidate is one paper's score in one scoring run, and
+     * the gate that drops a row is judging the run that just happened; the
      * older runs are the record of what was thought then, and rewriting those
      * would make the history lie.
+     *
+     * `inRun` is the run Paperly started, passed down from the flow. Without
+     * it this falls back to the project's newest run, which was the only
+     * answer available before flows were recorded -- and which is wrong as
+     * soon as two flows run close together, because the newest run of the
+     * project need not belong to the flow whose gate is asking.
      */
-    async dropCandidate(projectId: string, paperId: string): Promise<boolean> {
-      const newest = await one(`SELECT MAX(run_at) AS at FROM candidates WHERE project_id=?`, [projectId]);
-      const runAt = newest ? Number(newest.at ?? 0) : 0;
+    async dropCandidate(projectId: string, paperId: string, inRun?: number): Promise<boolean> {
+      const runAt = inRun ?? (await newestRunOf(projectId));
       if (!runAt) {
         return false;
       }
@@ -1014,9 +1060,9 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       projectId: string,
       paperId: string,
       patch: Partial<Pick<CandidateRecord, "score" | "relevance" | "quality" | "signal" | "reason" | "label">>,
+      inRun?: number,
     ): Promise<CandidateRecord | null> {
-      const newest = await one(`SELECT MAX(run_at) AS at FROM candidates WHERE project_id=?`, [projectId]);
-      const runAt = newest ? Number(newest.at ?? 0) : 0;
+      const runAt = inRun ?? (await newestRunOf(projectId));
       if (!runAt) {
         return null;
       }
@@ -1037,6 +1083,34 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       return next;
     },
 
+    /* ------------------------------------------------------ scoring runs */
+
+    async startScoringRun(projectId: string, flow: string, runAt: number): Promise<void> {
+      await run(
+        `REPLACE INTO scoring_runs (project_id, flow, run_at, ended_at, status) VALUES (?,?,?,?,?)`,
+        [projectId, flow, runAt, null, "running"],
+      );
+    },
+
+    async endScoringRun(
+      projectId: string,
+      flow: string,
+      runAt: number,
+      status: ScoringRun["status"],
+      endedAt: number,
+    ): Promise<void> {
+      await run(
+        `UPDATE scoring_runs SET status=?, ended_at=? WHERE project_id=? AND flow=? AND run_at=?`,
+        [status, endedAt, projectId, flow, runAt],
+      );
+    },
+
+    async getScoringRuns(projectId: string): Promise<ScoringRun[]> {
+      return (
+        await rows(`SELECT * FROM scoring_runs WHERE project_id=? ORDER BY run_at DESC`, [projectId])
+      ).map(scoringRunFrom);
+    },
+
     async recordFeedback(projectId: string, paperId: string, kept: boolean): Promise<void> {
       await run(`REPLACE INTO feedback (project_id, paper_id, kept, at) VALUES (?,?,?,?)`, [
         projectId,
@@ -1044,6 +1118,20 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
         kept ? 1 : 0,
         Date.now(),
       ]);
+    },
+
+    /**
+     * Takes the verdict back, rather than replacing it with the other one.
+     *
+     * "I kept this and I was wrong" and "this is not for me" are different
+     * answers: the second is a negative example the next recommendation call
+     * is trained on, and a mind changed about one paper should not quietly
+     * become a standing instruction about papers like it. Undo returns the row
+     * to undecided and puts both buttons back, so the user says what they now
+     * mean rather than Paperly guessing.
+     */
+    async clearFeedback(projectId: string, paperId: string): Promise<void> {
+      await run(`DELETE FROM feedback WHERE project_id=? AND paper_id=?`, [projectId, paperId]);
     },
 
     async getNegativeIds(projectId: string): Promise<string[]> {

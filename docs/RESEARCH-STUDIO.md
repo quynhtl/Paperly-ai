@@ -33,7 +33,11 @@ materializes:
 | `src/modules/research/coordinatorStream.ts` | The CLI's stream-json, including its subagent lines, turned into stages |
 | `src/modules/research/mcp/` | The two new MCP servers: research state, scholar search |
 | `src/modules/researchWindow.ts` | Opens and closes the window; the one menu entry |
-| `src/ui/research/` | The window's React: root, flow runner, approval card, project picker, digest |
+| `src/modules/research/digest.ts` | Which rows the window draws: a flow's newest run, and the whole corpus. Pure |
+| `src/modules/research/coverage.ts` | How far back a watching flow would look, and whether to say so. Pure |
+| `src/modules/research/libraryPlan.ts` | What a kept paper becomes in the library: identity, type, fields, creators, tags, note. Pure |
+| `src/modules/research/library.ts` | The half that needs Zotero: the collection, the duplicate lookup, the save |
+| `src/ui/research/` | The window's React: root, flow runner, approval card, project picker, digest, All papers |
 | `addon/content/researchStudio.xhtml` | The window itself |
 | `addon/research-workspace/` | `CLAUDE.md`, `agents/`, `commands/`, `skills/` — shipped in the `.xpi`, copied out at run time |
 | `test/research/` | `node:test` tests for the store, the throttle, the JSON-RPC and the stream |
@@ -686,7 +690,192 @@ all. Putting it under one would be a guess, and a guess here reads exactly like
 a fact. On the dev profile that is all 84 rows: every tab came up empty after
 the migration, which is honest and does look abrupt. They are still in the
 state, so nothing stops being deduplicated against, and the next run of each
-flow fills its own tab.
+flow fills its own tab. The **All papers** view below is where they can be read
+again.
+
+### A run that scored nothing, and a digest that went on showing yesterday
+
+Three runs in a row reported "no papers today" while the window showed one
+paper. Both were telling the truth about different things.
+
+`drop_candidate` deletes the row. So a run that scored two papers and dropped
+both as noise leaves **nothing at all** behind -- and `newestRunPerFlow`, which
+had only candidates to go on, then found that the newest `daily-digest` run was
+the one before it, and drew that. Measured on the dev profile: a run at 12:54
+wrote two rows and dropped both; the window kept drawing the single row from
+12:35, with nothing on screen to say it was twenty minutes stale. "It ran and
+found nothing" and "it has not run" were the same state.
+
+A run is now recorded when Paperly *starts* it, in `scoring_runs`
+(project, flow, run_at), and updated when it ends. `newestRunPerFlow` takes
+those marks as well as the rows, so an empty run is still the newest run of its
+flow, and the digest pane says "Daily digest ran at 12:54 and found nothing new"
+instead of redrawing an older list. When there are rows, the heading now says
+which run they came from: a list of papers with no date on it reads as the
+current state of things, and is quietly wrong the moment another run happens.
+
+Three things are deliberate:
+
+**Only a run that finished counts.** A failed or stopped run reached no answer,
+and letting it blank the pane would turn one bad run into a day with no digest.
+The run pane reports the failure; the digest keeps the last run that had
+something to say.
+
+**Paperly owns the run's stamp, not just its flow.** `write_candidates` no
+longer takes `run_at` at all; it comes from `runOf(turnId)`, the same place the
+flow does. Before this, a scout that wrote its scores in two calls wrote two
+runs -- a second `Date.now()` -- and the window drew only the second batch.
+
+**The noise gate acts on its own run.** `drop_candidate` and `fix_candidate`
+used `MAX(run_at)` across the whole project. That was right when one run was the
+only run anyone could mean, and wrong as soon as the window started separating
+flows: a gate running in the weekly flow could reach a daily run that started
+later. They now take the run from `runOf(turnId)`, and fall back to the
+project's newest run only outside a flow.
+
+### All papers: the view no run replaces
+
+The digest is one run on purpose -- what is new since the last one -- and that
+makes it useless for finding a paper a second time. Together with the flow
+column, it also meant a project's whole history left the window at once.
+
+**All papers** is the digest's opposite, in the side rail under the eight flows:
+every paper the project has scored, once each, newest scoring first, with no run
+and no flow filtering it, and chips for the user's own verdict (All, Kept, Not
+for me, Undecided). Rows written before flows were recorded appear here with
+"before Paperly recorded flows" where the flow name would be -- shown, not
+guessed at.
+
+It costs no extra query. `buildDigest` already reads every candidate to pick the
+newest run out of them in memory; `latestPerPaper` is a second pass over the
+same list.
+
+### Keep, and the library it never reached
+
+`recordDigestFeedback` wrote a row in `feedback` and stopped there.
+`papers.added_to_library` had a column and `markAddedToLibrary` had no caller;
+`add_to_library` was a gate kind a Coordinator could raise, and allowing it did
+nothing, because no code added an item either. A kept paper lived in
+`state.sqlite` and in no collection. The user asked where the papers they had
+kept were, which is how this was found.
+
+They now go in, on their own click:
+
+```
+My Library / Research Studio / <project name>
+```
+
+One parent, one collection per project, because the project is the unit the
+surface is built on -- the tree mirrors the window's left rail -- and a Zotero
+item belongs to as many collections as the user likes, so dragging one onto
+their own shelves costs nothing. No subcollection per run: thirty digests would
+be thirty folders. Provenance travels with the item instead: the tag
+`Paperly: kept`, a tag for the flow that found it, and a child note, *Why
+Research Studio kept this*, with the score, its three parts, the one-line reason
+and the run's date. That note is the answer to "why do I have this" a month
+later, which loose tags cannot hold and the Extra field does not get read.
+
+**One card for the batch.** The All papers view offers "Add N kept papers to My
+Library"; the card names the collection and what will happen, and one click
+files all of them. Not a card per paper -- that is the same decision asked seven
+times -- and not a silent write on the Keep click, which would be a library edit
+nobody agreed to. Keep stays what it was: a verdict in Paperly's own state.
+
+**Nothing is copied and nothing is removed.** A paper already in the library is
+*filed*: looked up by its Zotero key when it came from the library in the first
+place, then by DOI, then by an arXiv id in `archiveID` or the URL, then by exact
+title, and only then created. No PDF is fetched -- that is the user's click and
+arXiv's bandwidth. "Not for me" after a filing stops the recommendations and
+leaves the item alone.
+
+**It is the user's click, and only the user's.** No flow, no subagent and no
+tool reaches `fileKeptToLibrary`; `add_to_library` remains a card a Coordinator
+may ask for, and the asking is all it can do. The in-app harness refuses every
+selector inside `.pr-gate`, and the confirm card is one.
+
+The decisions about what an item looks like -- type, fields, creators, tags,
+note -- are in `libraryPlan.ts`, where a test can hold them still.
+`library.ts` is the part that needs the app: find or make a collection, look for
+a duplicate, save. `paperIdentity` is shared with `scholarIdFor`, so the id
+Semantic Scholar is asked with and the id a duplicate is found by cannot drift
+apart.
+
+### A verdict was a one-way door
+
+Keep and "Not for me" wrote a `feedback` row and left no way back. A paper kept
+in haste stayed a positive example for every later recommendation, and the card
+showed only the verdict -- there was nothing to press. The user asked for an
+unkeep.
+
+**Undo returns the row to undecided.** It deletes the `feedback` row rather than
+writing `kept = 0`, because *I was wrong to keep this* and *this is not for me*
+are different answers and only the second should train the next digest. Flipping
+an undo into a drop would teach the opposite of what the user meant. The
+three-way read is `verdictFor` in `digest.ts`, next to the tests that hold the
+asymmetry still.
+
+**Undo does not touch the library.** A paper already filed stays filed, and the
+button says so on hover: Paperly does not delete the user's items, and undoing a
+click in this window is not a request to throw away something they now own. The
+card keeps its *In your library* marker after the verdict has gone.
+
+Verified on the dev profile by the round trip rather than by looking: 8 feedback
+rows, Keep, 9, Undo, 8 and no row left for that paper, Keep again, 9.
+
+### Keep in All papers did nothing you could see
+
+Found while checking the undo. `recordDigestFeedback` mapped the verdict into
+the `digest` list and nothing else, so a Keep pressed in the All papers view --
+which draws the `corpus` list -- wrote the row to the database and left the card
+still offering Keep and Not for me. The batch card kept counting from the last
+time the corpus was rebuilt, which is how the window came to say *"97 papers,
+8 kept"* with nine rows in `feedback`. Pressed from a digest it looked right,
+because that is the one list it updated.
+
+Both lists now go through one pure function, `applyVerdict`, and so does the
+undo -- the same write with `null`. Two call sites cannot drift when there is
+one writer.
+
+Checked in the window, not by reading: filter Undecided, Keep the first row, the
+heading becomes `125 papers, 10 kept` at once and the database says 10; filter
+Kept, Undo the first row, `125 papers, 9 kept` and the database says 9.
+
+### Six runs in ninety minutes, each one covering nineteen minutes
+
+The same morning, the digest was run seven times between 11:26 and 12:54. Every
+run stamps `lastDaily`, and the next run covers everything since that stamp, so
+by the end each run was honestly reporting that nothing had appeared in the last
+twenty minutes. arXiv announces once a day; a window shorter than a day is
+usually a window with nothing in it.
+
+Nothing about that is a bug, and nothing about it was visible. The window now
+says, under the Run button of the two flows that read a window: when the flow
+last ran, and -- when that is recent enough to matter -- how long this run would
+cover, with chips that pick a longer one instead (2, 7 or 30 days for the
+digest; 14, 30 or 90 for citations). Choosing one puts `since <date>` after the
+command, which both flow files now read in place of their stamp.
+
+The run is never blocked. A flow the user asked for is a flow they get; the
+failure here was never the empty result, it was that an honest "nothing new"
+looked like a broken digest.
+
+### A seed paper Semantic Scholar could not be asked about
+
+`get_watch_profile` prints each seed and core paper with the id the scholar
+tools would take, through `scholarIdFor`. On the dev project the answer for all
+four seeds was "no id the scholar tools take": they came from the user's own
+library, so they are keyed by Zotero item key, and `s2_recommend` answers
+"Semantic Scholar does not know that id".
+
+Every one of them carried an arXiv link. `scholarIdFor` now reads the paper's
+URL as well as its source id -- `arxiv.org/abs/…` becomes `arXiv:…`, a
+`doi.org` link or a bare DOI becomes `DOI:…` -- which covers a library import
+without reading the user's library at all, because the link is already in the
+research state.
+
+A link that does not name the paper still answers null. A publisher's landing
+page is not an id, and the honest null is what makes a scout stop instead of
+searching for a paper it cannot name.
 
 ### The coordinator reported on a window it cannot see
 

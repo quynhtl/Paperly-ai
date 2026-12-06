@@ -13,7 +13,9 @@ import type { CliStatus } from "../agent/cli";
 import { endpointURL } from "../agent/endpoint";
 import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
-import { newestRunPerFlow } from "./digest";
+import { applyVerdict, latestPerPaper, newestRunPerFlow, verdictFor } from "./digest";
+import { fileKeptPapers } from "./library";
+import { papersToFile } from "./libraryPlan";
 import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
 import { flowCommand } from "./researchFlags";
 import { startFlow } from "./researchRunner";
@@ -34,16 +36,19 @@ import type { ResearchStateStore } from "./mcp/storeApi";
 import type {
   ApprovalKind,
   ApprovalRequest,
+  CorpusEntry,
   DigestEntry,
+  FilingReport,
   FlowId,
   FlowRun,
   ProjectBudget,
   ProjectRecord,
   ResearchSnapshot,
+  ScoringRun,
   StageRun,
   WatchProfile,
 } from "./types";
-import { FLOW_IDS } from "./types";
+import { FLOW_IDS, SCORING_FLOWS } from "./types";
 
 /* -------------------------------------------------------------- settings */
 
@@ -153,6 +158,11 @@ let storeOpening: Promise<ResearchStateStore> | null = null;
 let projects: ProjectRecord[] = [];
 let watch: WatchProfile | null = null;
 let digest: DigestEntry[] = [];
+/** Every paper this project has scored, once each: the All papers view. */
+let corpus: CorpusEntry[] = [];
+/** The newest recorded run of each scoring flow, the empty ones included. */
+let runs: ScoringRun[] = [];
+let filing: { busy: boolean; report: FilingReport | null } = { busy: false, report: null };
 let problem: string | null = null;
 
 let cliChecking = false;
@@ -223,10 +233,15 @@ export async function loadResearchState(): Promise<void> {
     const projectId = currentProjectId();
     if (projectId) {
       watch = await opened.getWatchProfile(projectId);
-      digest = await buildDigest(opened, projectId);
+      const built = await buildDigest(opened, projectId);
+      digest = built.digest;
+      corpus = built.corpus;
+      runs = built.runs;
     } else {
       watch = null;
       digest = [];
+      corpus = [];
+      runs = [];
     }
     problem = null;
   } catch (error) {
@@ -236,30 +251,61 @@ export async function loadResearchState(): Promise<void> {
 }
 
 /**
- * Each watching flow's newest run, with every paper and the user's verdict.
+ * What the window draws about scored papers: each watching flow's newest run,
+ * the record of those runs, and the whole corpus.
  *
- * All of them, not just the flow on screen: the window switches flows without
- * going back to the database, and three runs of a few dozen rows is nothing to
- * hold. `newestRunPerFlow` decides which rows; the window picks its own.
+ * Every flow's rows, not just the one on screen: the window switches flows
+ * without going back to the database, and three runs of a few dozen rows is
+ * nothing to hold. `newestRunPerFlow` decides which rows; the window picks its
+ * own.
+ *
+ * The corpus comes out of the same read. `getCandidates` already returns every
+ * row -- the newest run is chosen from them in memory -- so the view that shows
+ * all of them costs one pass over a list that was fetched anyway, and it is the
+ * only place a row written before Paperly recorded flows can be seen.
  */
-async function buildDigest(opened: ResearchStateStore, projectId: string): Promise<DigestEntry[]> {
+async function buildDigest(
+  opened: ResearchStateStore,
+  projectId: string,
+): Promise<{ digest: DigestEntry[]; corpus: CorpusEntry[]; runs: ScoringRun[] }> {
+  const recorded = await opened.getScoringRuns(projectId);
   const candidates = await opened.getCandidates(projectId);
   if (!candidates.length) {
-    return [];
+    return { digest: [], corpus: [], runs: newestPerFlow(recorded) };
   }
   const papers = new Map((await opened.getPapers(projectId)).map((paper) => [paper.id, paper]));
   const dropped = new Set(await opened.getNegativeIds(projectId));
   const kept = new Set(await opened.getPositiveIds(projectId));
-  return newestRunPerFlow(candidates)
+  const entry = (candidate: DigestEntry["candidate"]): DigestEntry | null => {
+    const paper = papers.get(candidate.paperId);
+    if (!paper) {
+      return null;
+    }
+    return { candidate, paper, kept: verdictFor(paper.sourceId, kept, dropped) };
+  };
+  const digestRows = newestRunPerFlow(candidates, recorded)
     .sort((a, b) => b.score - a.score)
     .flatMap((candidate) => {
-      const paper = papers.get(candidate.paperId);
-      if (!paper) {
-        return [];
-      }
-      const verdict = kept.has(paper.sourceId) ? true : dropped.has(paper.sourceId) ? false : null;
-      return [{ candidate, paper, kept: verdict }];
+      const built = entry(candidate);
+      return built ? [built] : [];
     });
+  const corpusRows = latestPerPaper(candidates).flatMap((row) => {
+    const built = entry(row.candidate);
+    return built ? [{ ...built, times: row.times }] : [];
+  });
+  return { digest: digestRows, corpus: corpusRows, runs: newestPerFlow(recorded) };
+}
+
+/** The last run of each scoring flow: what the window says "ran at" about. */
+function newestPerFlow(recorded: ScoringRun[]): ScoringRun[] {
+  const newest = new Map<string, ScoringRun>();
+  for (const run of recorded) {
+    const seen = newest.get(run.flow);
+    if (!seen || run.runAt > seen.runAt) {
+      newest.set(run.flow, run);
+    }
+  }
+  return [...newest.values()];
 }
 
 /* ------------------------------------------------------------ cli status */
@@ -500,13 +546,23 @@ function reviewFlowCommand(
   return { ...review, runDirectory: flow.runDirectory };
 }
 
-/** Where this flow's commands run, for `log_experiment`'s trace path. */
-/** Which flow a run belongs to, for the rows it writes. */
-function flowOf(turnId: string): string | null {
+/**
+ * Which flow this run is, and the one stamp everything it scores carries.
+ *
+ * Paperly's answer rather than the model's, for both halves. The flow decides
+ * which tab a row appears under; the stamp decides which rows belong to the
+ * same run, and taking it once here is what keeps a scout that writes its
+ * scores in two calls from writing two runs -- where the second one would hide
+ * the first.
+ */
+function runOf(turnId: string): { flow: string; runAt: number } | null {
   const flow = active;
-  return flow && flow.run.id === turnId ? flow.run.flow : null;
+  return flow && flow.run.id === turnId
+    ? { flow: flow.run.flow, runAt: flow.run.startedAt }
+    : null;
 }
 
+/** Where this flow's commands run, for `log_experiment`'s trace path. */
 function flowRunDirectory(turnId: string): string | null {
   const flow = active;
   return flow && flow.run.id === turnId ? (flow.runDirectory ?? null) : null;
@@ -755,6 +811,7 @@ export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void
   active = current;
   problem = null;
   notify(true);
+  await markScoringRun(run, "running");
 
   try {
     // `force`: the flow can now write inside its own workspace, so the
@@ -817,9 +874,40 @@ export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void
     run.error = { kind: "cli", message: errorMessage(error) };
   } finally {
     closeApprovals(current);
+    await markScoringRun(run, run.status);
     notify(true);
     // What the flow wrote is what the window should now show.
     await loadResearchState();
+  }
+}
+
+/**
+ * Records that a scoring flow ran, before it has scored anything and again
+ * when it ends.
+ *
+ * Without this a run that found nothing -- or whose rows the noise gate all
+ * dropped -- left nothing behind at all, and the window went on drawing the
+ * run before it. The user saw yesterday's digest under today's date while the
+ * Coordinator's own report said "no papers today", and had no way to tell
+ * which of the two was lying.
+ *
+ * It must never take a flow down: a state that cannot be written is already
+ * reported by everything else the flow does, and losing the run because the
+ * bookkeeping failed would be the worse trade.
+ */
+async function markScoringRun(run: FlowRun, status: FlowRun["status"]): Promise<void> {
+  if (!SCORING_FLOWS.includes(run.flow)) {
+    return;
+  }
+  try {
+    const opened = await getStore();
+    if (status === "running") {
+      await opened.startScoringRun(run.projectId, run.flow, run.startedAt);
+    } else {
+      await opened.endScoringRun(run.projectId, run.flow, run.startedAt, status, Date.now());
+    }
+  } catch (error) {
+    Zotero.logError(error as Error);
   }
 }
 
@@ -850,12 +938,127 @@ export async function recordDigestFeedback(paperId: string, kept: boolean): Prom
   try {
     const opened = await getStore();
     await opened.recordFeedback(projectId, paperId, kept);
-    digest = digest.map((entry) =>
-      entry.paper.id === paperId ? { ...entry, kept } : entry,
-    );
+    digest = applyVerdict(digest, paperId, kept);
+    corpus = applyVerdict(corpus, paperId, kept);
     notify(true);
   } catch (error) {
     setResearchProblem(`That could not be saved: ${errorMessage(error)}`);
+  }
+}
+
+/* --------------------------------------------------------------- library */
+
+/**
+ * Adds the papers the user kept to their own Paperly library.
+ *
+ * The only write this surface makes outside its own state file, and the user's
+ * own click starts it -- no flow, no subagent and no tool can reach it. The
+ * window asks once, for the whole batch, and names every paper before the
+ * click; what Paperly then does is in library.ts, and it is additive
+ * throughout: a collection, two tags and one note. Nothing is removed, now or
+ * when the user later says "not for me".
+ *
+ * `addedToLibrary` is what stops the second click adding a second copy, and it
+ * is written per paper as each one lands, so a batch that fails half way
+ * through does not re-file the half that worked.
+ */
+export async function fileKeptToLibrary(): Promise<void> {
+  const projectId = currentProjectId();
+  const project = projects.find((entry) => entry.id === projectId);
+  if (!projectId || !project || filing.busy) {
+    return;
+  }
+  const waiting = papersToFile(corpus);
+  if (!waiting.length) {
+    return;
+  }
+  filing = { busy: true, report: null };
+  notify(true);
+  try {
+    const opened = await getStore();
+    const flowNames = Object.fromEntries(FLOW_IDS.map((id) => [id, FLOW_LABELS[id]]));
+    const result = await fileKeptPapers(
+      project.name,
+      waiting.map((entry) => ({ paper: entry.paper, candidate: entry.candidate })),
+      flowNames,
+    );
+    for (const paper of result.filed) {
+      await opened.markAddedToLibrary(paper.paperId);
+    }
+    if (result.filed.length) {
+      await opened.recordDecision(
+        projectId,
+        "add_to_library",
+        {
+          collection: result.collectionPath,
+          papers: result.filed.map((paper) => ({ id: paper.paperId, item: paper.itemKey })),
+        },
+        "user",
+      );
+    }
+    filing = {
+      busy: false,
+      report: {
+        collectionPath: result.collectionPath,
+        created: result.filed.filter((paper) => paper.created).length,
+        existing: result.filed.filter((paper) => !paper.created).length,
+        failures: result.failures.map((failure) => `${failure.title}: ${failure.message}`),
+      },
+    };
+  } catch (error) {
+    filing = { busy: false, report: null };
+    setResearchProblem(`Those papers could not be added to the library: ${errorMessage(error)}`);
+  }
+  await loadResearchState();
+}
+
+/** Clears the "filed N papers" line once the user has read it. */
+export function dismissFilingReport(): void {
+  filing = { busy: false, report: null };
+  notify(true);
+}
+
+/**
+ * The flow names the note in a filed item is written with. English, like
+ * everything Paperly writes into a library item: a note is a document the user
+ * keeps, and it should not change language with a preference.
+ */
+const FLOW_LABELS: Record<FlowId, string> = {
+  "new-project": "new project",
+  "daily-digest": "daily digest",
+  "weekly-citations": "weekly citations",
+  "conference-sweep": "conference sweep",
+  "related-work": "related work",
+  ideate: "ideate",
+  experiment: "experiment",
+  draft: "draft",
+};
+
+/**
+ * Takes a verdict back.
+ *
+ * The digest's two buttons used to be a one-way door: once a paper said "Kept"
+ * or "Dropped" there was no way to say anything else about it, and a keep the
+ * user thought better of stayed a positive example for ever.
+ *
+ * Undoing a keep does not touch the library. If the paper was already filed it
+ * stays filed -- Paperly does not delete the user's items, and an undo of a
+ * click in this window is not a request to throw away something they now own.
+ * The card says so.
+ */
+export async function clearDigestFeedback(paperId: string): Promise<void> {
+  const projectId = currentProjectId();
+  if (!projectId) {
+    return;
+  }
+  try {
+    const opened = await getStore();
+    await opened.clearFeedback(projectId, paperId);
+    digest = applyVerdict(digest, paperId, null);
+    corpus = applyVerdict(corpus, paperId, null);
+    notify(true);
+  } catch (error) {
+    setResearchProblem(`That could not be undone: ${errorMessage(error)}`);
   }
 }
 
@@ -869,6 +1072,9 @@ export function getResearchSnapshot(): ResearchSnapshot {
     watch,
     run: active?.run ?? null,
     digest,
+    runs,
+    corpus,
+    filing,
     queued,
     cli: cliSnapshot(),
     problem,
@@ -899,7 +1105,7 @@ export function initResearch(): void {
         currentProjectId,
         // Phase 5: the shell. `approve_tool` asks this before a command, and
         // it answers "no" until a plan has been allowed in the same flow.
-        flowOf,
+        runOf,
         shell: { reviewCommand: reviewFlowCommand, runDirectory: flowRunDirectory, writeRunFile },
       }),
     // The scholar tools take every id and keyword explicitly, so they need no

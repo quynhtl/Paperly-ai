@@ -10,7 +10,9 @@ valuable row this flow can produce.
 
 1. `mcp__research_state__get_project` — the question and `budget.digestPapers`.
 2. `mcp__research_state__get_watch_profile` — `corePapers` (the ids this flow
-   follows) and `lastWeekly`. No `lastWeekly` means the last 30 days.
+   follows) and `lastWeekly`. No `lastWeekly` means the last 30 days. If the
+   command carried `since <date>`, that date is the window start instead, and
+   your report says which one you used.
 3. `mcp__research_state__get_claims` — the project's own claims. A citing paper
    that contradicts one of them is what you are hunting for; `scout` scores that
    as `signal_for_you` +0.2.

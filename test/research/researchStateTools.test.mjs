@@ -7,15 +7,37 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+
+// The tools file imports one pure helper by a path with no extension, which is
+// how TypeScript writes it and not something Node's type stripping puts back.
+// The same hook researchStateStore.test.mjs uses. Nothing in the chain reaches
+// a Zotero global.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith(".") && !/\.[cm]?[jt]s$/.test(specifier)) {
+      try {
+        return nextResolve(specifier, context);
+      } catch {
+        return nextResolve(`${specifier}.ts`, context);
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
 import { checkToolArguments } from "../../src/modules/agent/mcpProtocol.ts";
-import {
+
+// Imported after the hook, because a static import is resolved before any of
+// this file's code runs.
+const {
   RESEARCH_STATE_TOOLS,
   callResearchStateTool,
   createResearchStateHost,
   normalizePublished,
   scholarIdFor,
   watchStampFor,
-} from "../../src/modules/research/mcp/researchStateTools.ts";
+} = await import("../../src/modules/research/mcp/researchStateTools.ts");
 
 const TOOLS_SOURCE = new URL("../../src/modules/research/mcp/researchStateTools.ts", import.meta.url);
 
@@ -150,6 +172,9 @@ function deps(options = {}) {
     store: options.store || fakeStore(),
     version: "0.9.40",
     currentProjectId: options.currentProjectId || (() => null),
+    // Paperly's answer about the run this call belongs to. The real service
+    // takes it from the flow it started; a call outside a flow has none.
+    runOf: options.runOf === undefined ? () => ({ flow: "daily-digest", runAt: 1700000000000 }) : options.runOf,
     async requestApproval(request) {
       asked.push(request);
       return options.answer || { answer: "allowed" };
@@ -382,7 +407,8 @@ test("write_candidates takes a whole run and reports each paper's id", async () 
     reason: "It answers the question.",
     label: "preprint",
   }));
-  const result = await call("write_candidates", { items, run_at: 1700000000000 }, inFlow, deps({ store }));
+  // No run_at argument: the stamp is the run's, which the deps helper answers.
+  const result = await call("write_candidates", { items }, inFlow, deps({ store }));
   assert.match(result.text, /Wrote 3 scored paper\(s\) for project p1/);
   assert.match(result.text, /pa0 score 9 — Paper 0/);
   assert.match(result.text, /pa2 score 7 — Paper 2/);
@@ -851,6 +877,36 @@ test("a paper's outside id is built only when there is one", () => {
   assert.equal(scholarIdFor("manual", ""), null);
 });
 
+test("a paper imported from the library is named by its link", () => {
+  // Measured on a real project: all four seed papers were library items, keyed
+  // by Zotero item key, and the scout got "Semantic Scholar does not know that
+  // id" three stages into a digest. Every one of them carried an arXiv link.
+  assert.equal(
+    scholarIdFor("library", "R8SLWE8F", "http://arxiv.org/abs/2601.14192"),
+    "arXiv:2601.14192",
+  );
+  assert.equal(
+    scholarIdFor("library", "JRRM5MED", "https://arxiv.org/pdf/2607.14777v2"),
+    "arXiv:2607.14777",
+  );
+  assert.equal(
+    scholarIdFor("library", "ABCD1234", "https://doi.org/10.1007/s11135-026-03247-2"),
+    "DOI:10.1007/s11135-026-03247-2",
+  );
+  // A DOI kept as the source id itself, which is how a manual row often reads.
+  assert.equal(scholarIdFor("manual", "10.1109/ACCESS.2026.123456"), "DOI:10.1109/ACCESS.2026.123456");
+});
+
+test("a link that does not name the paper still answers null", () => {
+  // The honest null is what makes a scout stop. A publisher's landing page is
+  // not an id, and guessing one sends it looking for a paper it cannot name.
+  assert.equal(scholarIdFor("library", "ABCD1234", "https://openreview.net/forum?id=abc"), null);
+  assert.equal(scholarIdFor("library", "ABCD1234", "https://example.org/papers/7"), null);
+  assert.equal(scholarIdFor("library", "ABCD1234", ""), null);
+  // An arXiv paper keeps its own id even when the link says something else.
+  assert.equal(scholarIdFor("arxiv", "2601.1", "https://example.org/x"), "arXiv:2601.1");
+});
+
 test("the watch profile prints the id a search tool takes next to the id the state takes", async () => {
   const store = fakeStore({
     getWatchProfile: () =>
@@ -952,7 +1008,8 @@ test("the noise gate can finally take a row out", async () => {
   assert.equal(result.isError, undefined);
   assert.deepEqual(
     dependencies.store.calls.find((entry) => entry[0] === "dropCandidate"),
-    ["dropCandidate", "p1", "pa1"],
+    // The run this flow started, not whatever ran last in the project.
+    ["dropCandidate", "p1", "pa1", 1700000000000],
   );
   // The reason is for the person reading the answer, not another row of state.
   assert.match(result.text, /near-duplicate/);
@@ -1107,7 +1164,7 @@ test("every paper-shaped tool takes a published date", () => {
 
 test("Paperly decides which flow wrote a run, not the model", async () => {
   const dependencies = deps();
-  dependencies.flowOf = () => "conference-sweep";
+  dependencies.runOf = () => ({ flow: "conference-sweep", runAt: 1700000000000 });
   await call(
     "write_candidates",
     {
@@ -1124,7 +1181,7 @@ test("Paperly decides which flow wrote a run, not the model", async () => {
 test("a run with no flow behind it writes rows that belong to no tab", async () => {
   // An endpoint call outside a flow: the row is still worth keeping for dedup,
   // and still must not claim a flow it did not come from.
-  const dependencies = deps();
+  const dependencies = deps({ runOf: () => null });
   await call(
     "write_candidates",
     { items: [{ source: "arxiv", source_id: "2601.1", title: "A", score: 0.5, relevance: 0.5, quality: 0.5, signal: 0, reason: "r", label: "preprint" }] },

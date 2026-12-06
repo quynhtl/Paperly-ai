@@ -7,9 +7,13 @@
 // through `request_approval`, which blocks until the user answers in the studio
 // window, exactly as `add_note` does in the reader chat.
 //
-// No runtime imports: the tests load this file straight into Node and drive it
-// against a fake store, so only `import type` and erasable TypeScript here.
+// No Zotero here: the tests load this file straight into Node and drive it
+// against a fake store, so only erasable TypeScript, and the one value import
+// is a pure module that reaches nothing either (`paperIdentity`, shared with
+// the half that files a paper in the library, so the two cannot disagree about
+// what a paper's arXiv id or DOI is).
 
+import { paperIdentity } from "../libraryPlan";
 import type {
   ApprovalKind,
   ClaimStatus,
@@ -359,19 +363,36 @@ export function watchStampFor(flow: string): "lastDaily" | "lastWeekly" | null {
  * does not know that id" with nothing to try next, because no tool turns one
  * into the other. `get_watch_profile` now prints both.
  */
-export function scholarIdFor(source: PaperSource, sourceId: string): string | null {
+/**
+ * The id Semantic Scholar would take for this paper, or null if there is none.
+ *
+ * `url` is the second place to look, and on a real project it is often the only
+ * one. A paper imported from the user's own library is keyed by its Zotero item
+ * key -- the id every other tool in this state takes -- which Semantic Scholar
+ * has never heard of; a scout handing one to `s2_recommend` gets "does not know
+ * that id" three stages into a digest. The link the library row carries is
+ * usually an arXiv or DOI link, and that is an id S2 does know.
+ *
+ * Only derived from a link that names the paper. A publisher's landing page
+ * says nothing S2 can use, and guessing would be worse than the honest null:
+ * the caller prints the null, and a scout that reads "no id the scholar tools
+ * take" stops instead of searching for a paper it cannot name.
+ */
+export function scholarIdFor(source: PaperSource, sourceId: string, url = ""): string | null {
   const id = sourceId.trim();
-  if (!id) {
-    return null;
-  }
-  if (source === "arxiv") {
-    // arXiv ids are often stored with the version suffix; S2 wants it without.
-    return `arXiv:${id.replace(/v\d+$/, "")}`;
-  }
-  if (source === "s2") {
+  if (source === "s2" && id) {
     return /^\d+$/.test(id) ? `CorpusId:${id}` : id;
   }
-  return null;
+  const { doi, arxivId } = paperIdentity(source, sourceId, url);
+  // A DOI written as the source id is the paper's own name for itself, and
+  // beats an arXiv id that only a link mentions.
+  if (doi && /^10\./.test(id)) {
+    return `DOI:${doi}`;
+  }
+  if (arxivId) {
+    return `arXiv:${arxivId}`;
+  }
+  return doi ? `DOI:${doi}` : null;
 }
 
 function brief(value: unknown, limit = 800): string {
@@ -697,7 +718,6 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
       type: "object",
       properties: {
         project_id: PROJECT_ID,
-        run_at: { type: "integer", description: "When this run happened, in milliseconds since the epoch. Defaults to now." },
         items: {
           type: "array",
           description:
@@ -1391,6 +1411,13 @@ async function run(
 ): Promise<McpToolResult> {
   const store: ResearchStateStore = deps.store;
   const project = () => projectOf(args, context, deps);
+  /**
+   * The run this call is part of, for the tools that may only touch the run
+   * they belong to. Undefined outside a flow, which leaves the store its old
+   * fallback: the project's newest run.
+   */
+  const runOf = (where: ResearchToolContext): number | undefined =>
+    (where.turnId && deps.runOf?.(where.turnId)?.runAt) || undefined;
 
   switch (name) {
     /* -------------------------------------------------------- projects */
@@ -1513,7 +1540,7 @@ async function run(
             if (!paper) {
               return `${paperId} (not a paper in this project)`;
             }
-            const outside = scholarIdFor(paper.source, paper.sourceId);
+            const outside = scholarIdFor(paper.source, paper.sourceId, paper.url);
             return `${paperId} (${outside ?? `${paper.source}, no id the scholar tools take`})`;
           })
           .join(", ");
@@ -1750,9 +1777,12 @@ async function run(
     case "write_candidates": {
       const id = project();
       const items = candidateList(args.items);
-      const runAt = optionalNumber(args, "run_at") ?? Date.now();
-      // Paperly's answer, not the model's: see ResearchToolDependencies.flowOf.
-      const flow = (context.turnId && deps.flowOf?.(context.turnId)) || "";
+      // Both of these are Paperly's answer, not the model's: which flow this
+      // run belongs to, and the one stamp every row of it carries. See
+      // ResearchToolDependencies.runOf.
+      const inRun = (context.turnId && deps.runOf?.(context.turnId)) || null;
+      const runAt = inRun?.runAt ?? Date.now();
+      const flow = inRun?.flow ?? "";
       const written = await store.writeCandidates(id, runAt, items, flow);
       return listResult(
         `Wrote ${written.length} scored paper(s) for project ${id}:`,
@@ -1805,11 +1835,11 @@ async function run(
       const id = project();
       const paperId = requiredText(args, "paper_id");
       const why = optionalText(args, "reason");
-      const gone = await store.dropCandidate(id, paperId);
+      const gone = await store.dropCandidate(id, paperId, runOf(context));
       if (!gone) {
         return {
           text:
-            `Paper ${paperId} has no row in this project's newest scoring run, so there is nothing to drop. ` +
+            `Paper ${paperId} has no row in this run's own scoring, so there is nothing to drop. ` +
             "get_candidates lists what is there; a row from an older run cannot be removed.",
           isError: true,
         };
@@ -1836,11 +1866,11 @@ async function run(
       if (!Object.keys(patch).length) {
         return { text: "fix_candidate was given nothing to change.", isError: true };
       }
-      const fixed = await store.updateCandidate(id, paperId, patch);
+      const fixed = await store.updateCandidate(id, paperId, patch, runOf(context));
       if (!fixed) {
         return {
           text:
-            `Paper ${paperId} has no row in this project's newest scoring run, so there is nothing to fix. ` +
+            `Paper ${paperId} has no row in this run's own scoring, so there is nothing to fix. ` +
             "get_candidates lists what is there.",
           isError: true,
         };

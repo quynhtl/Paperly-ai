@@ -23,6 +23,13 @@ export type FlowId =
   | "experiment"
   | "draft";
 
+/**
+ * The flows that score papers into the digest. Paperly records a run of one of
+ * these whether or not it scored anything, so "it ran and found nothing" can be
+ * told apart from "it has not run".
+ */
+export const SCORING_FLOWS: FlowId[] = ["daily-digest", "weekly-citations", "conference-sweep"];
+
 export const FLOW_IDS: FlowId[] = [
   "new-project",
   "daily-digest",
@@ -176,12 +183,59 @@ export interface CandidateRecord {
   runAt: number;
 }
 
+/**
+ * One run of a scoring flow, as Paperly recorded it when it started the run.
+ *
+ * Candidates alone cannot say that a flow ran: a run that found nothing, or
+ * whose rows the noise gate all dropped, leaves no row behind, and the window
+ * would go on drawing the run before it. This is the record that an empty run
+ * happened, and when.
+ *
+ * Written by Paperly, never by the model: it is the same belonging that
+ * `CandidateRecord.flow` carries, from the same source -- the run Paperly
+ * started.
+ */
+export interface ScoringRun {
+  projectId: string;
+  flow: string;
+  /** The run's own timestamp. Its candidates carry this as their `runAt`. */
+  runAt: number;
+  endedAt: number | null;
+  status: FlowStatus;
+}
+
+/**
+ * What came of filing the kept papers, for the window to say out loud.
+ *
+ * Counted rather than worded, because the sentence is written in the window's
+ * own language and the service does not know which one that is.
+ */
+export interface FilingReport {
+  /** "Research Studio / Agent gaps". */
+  collectionPath: string;
+  /** Papers that were not in the library and now are. */
+  created: number;
+  /** Papers that were already there and were filed and tagged. */
+  existing: number;
+  /** One line per paper that could not be filed, naming it. */
+  failures: string[];
+}
+
 /** A digest row as the window draws it: the candidate with its paper. */
 export interface DigestEntry {
   candidate: CandidateRecord;
   paper: PaperRecord;
   /** The user's own verdict, when they have given one. */
   kept: boolean | null;
+}
+
+/**
+ * A paper in the All papers view: its most recent scoring, and how many runs
+ * have scored it. Unlike a digest row it belongs to no run and no flow, which
+ * is what lets it show the rows written before Paperly recorded flows.
+ */
+export interface CorpusEntry extends DigestEntry {
+  times: number;
 }
 
 export interface ForumPost {
@@ -320,6 +374,16 @@ export interface ResearchSnapshot {
   watch: WatchProfile | null;
   run: FlowRun | null;
   digest: DigestEntry[];
+  /**
+   * The newest recorded run of each scoring flow, empty ones included. The
+   * window needs it to say "ran at 12:54, no papers" instead of silently
+   * drawing an older run.
+   */
+  runs: ScoringRun[];
+  /** Every paper this project has scored, once each, newest scoring first. */
+  corpus: CorpusEntry[];
+  /** Adding kept papers to the library: the one write this surface makes outside its own state. */
+  filing: { busy: boolean; report: FilingReport | null };
   /** Approvals waiting with no flow attached (an unattended scheduler run). */
   queued: ApprovalRequest[];
   cli: {

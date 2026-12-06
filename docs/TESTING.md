@@ -667,7 +667,38 @@ else alone, and that its two MCP endpoints answer only with the right token.
      --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
    ```
 
-5. Quit the app. No `claude` process is left behind, and
+6. **The digest says which run it is drawing.** On a project that has run a
+   digest before, the pane's heading reads "From the run at HH:MM · N papers".
+   Run the digest again on a morning when nothing new has appeared: the pane
+   must say the flow ran and found nothing, **not** redraw the older list. A
+   stale list under today's date is the bug this line exists for, and it looks
+   exactly like a working digest.
+7. **The window a run would cover.** Select Daily digest within a few hours of
+   its last run: a line under the Run button names when it last ran and how
+   long this run would cover, with chips for 2, 7 and 30 days. Picking one puts
+   `since <date>` in the argument; picking "Since the last run" clears it. Run
+   is never disabled by any of this.
+8. **All papers**, at the foot of the flow list, shows every scored paper with
+   its count beside the tab, filtered by All / Kept / Not for me / Undecided.
+   Rows written before Paperly recorded flows appear here — and in no digest —
+   labelled "before Paperly recorded flows". Keep and Not for me work from this
+   list as they do from a digest.
+9. **Kept papers reach the library, once.** In All papers, filter Kept, press
+   "Add N kept papers to My Library" and read the card: it names
+   `Research Studio / <project>` and says nothing is copied or removed. Allow
+   it. In the library window: the collection exists, each paper carries
+   `Paperly: kept` and a flow tag, and a child note *Why Research Studio kept
+   this* with the score and the reason. **Press the button a second time**: it
+   is gone, because every paper is now `added_to_library`, and no second copy
+   appears. A paper that was already in your library is in the collection and
+   tagged, not duplicated — check with one of the project's seed papers, which
+   came out of the library to begin with.
+10. **A verdict can be taken back.** Press Keep on a digest row, then press
+   **Undo** beside the verdict: the row goes back to offering Keep and Not for
+   me, not to "Not for me". Undo a paper that is already filed: the card keeps
+   its *In your library* marker, hovering Undo says the library is untouched,
+   and the item is still in `Research Studio / <project>` afterwards.
+11. Quit the app. No `claude` process is left behind, and
    `<profile>/paperly-research/state.sqlite` is the only file the studio wrote.
 
 #### The shell gate

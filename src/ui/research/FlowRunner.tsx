@@ -7,9 +7,11 @@
 
 import React from "react";
 import { AgentMarkdown } from "../agent/AgentMarkdown";
+import type { Coverage } from "../../modules/research/coverage";
 import type { FlowId, FlowRun, StageRun } from "../../modules/research/types";
 import { ApprovalGate } from "./ApprovalGate";
 import { researchStrings } from "./researchStrings";
+import { whenLabel } from "./when";
 
 export interface FlowRunnerProps {
   flow: FlowId;
@@ -18,6 +20,8 @@ export interface FlowRunnerProps {
   /** False while there is no project, or no CLI to run it with. */
   canRun: boolean;
   argument: string;
+  /** What window this flow would cover, for the two flows that read one. */
+  coverage: Coverage | null;
   onArgument: (value: string) => void;
   onRun: () => void;
   onStop: () => void;
@@ -30,6 +34,87 @@ const FLOW_ARGUMENT: Partial<Record<FlowId, string>> = {
   "related-work": "the section to write",
   experiment: "the idea's id",
 };
+
+/**
+ * How long the window is, in the largest unit that does not lie. Minutes
+ * matter here: "0 days" would read as a rounding error, and the whole point of
+ * the line is that the user ran this twenty minutes ago.
+ */
+function windowLabel(ms: number, strings: ReturnType<typeof researchStrings>): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 90) {
+    return strings.coverage.minutes(Math.max(1, minutes));
+  }
+  const hours = Math.round(ms / 3_600_000);
+  if (hours < 48) {
+    return strings.coverage.hours(hours);
+  }
+  return strings.coverage.days(Math.round(ms / 86_400_000));
+}
+
+/**
+ * What the next run would look at, and a way to widen it.
+ *
+ * Nothing here blocks the run. A digest run started twenty minutes after the
+ * last one is a perfectly correct run that will find nothing, and the failure
+ * before this line existed was not the empty result -- it was that the window
+ * never said how short the window was, so an honest "nothing new" looked like
+ * a broken digest.
+ */
+function CoverageLine({
+  coverage,
+  argument,
+  disabled,
+  isZh,
+  onArgument,
+}: {
+  coverage: Coverage;
+  argument: string;
+  disabled: boolean;
+  isZh: boolean;
+  onArgument: (value: string) => void;
+}) {
+  const strings = researchStrings(isZh);
+  if (!coverage.lastRunAt) {
+    return null;
+  }
+  return (
+    <div className={coverage.short ? "pr-coverage pr-coverage--short" : "pr-coverage"}>
+      <span className="pr-coverage-text">
+        {strings.coverage.lastRun(whenLabel(coverage.lastRunAt))}
+        {coverage.short && coverage.windowMs !== null
+          ? ` ${strings.coverage.willCover(windowLabel(coverage.windowMs, strings))}`
+          : ""}
+      </span>
+      {coverage.choices.length ? (
+        <span className="pr-coverage-choices">
+          <span className="pr-side-label">{strings.coverage.cover}</span>
+          <button
+            aria-pressed={argument === ""}
+            className={argument === "" ? "pr-chip pr-chip--on" : "pr-chip"}
+            disabled={disabled}
+            onClick={() => onArgument("")}
+            type="button"
+          >
+            {strings.coverage.sinceLast}
+          </button>
+          {coverage.choices.map((choice) => (
+            <button
+              aria-pressed={argument === choice.argument}
+              className={argument === choice.argument ? "pr-chip pr-chip--on" : "pr-chip"}
+              disabled={disabled}
+              key={choice.days}
+              onClick={() => onArgument(choice.argument)}
+              type="button"
+            >
+              {strings.coverage.days(choice.days)}
+            </button>
+          ))}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 function duration(stage: StageRun): string {
   const end = stage.endedAt ?? Date.now();
@@ -70,6 +155,7 @@ export function FlowRunner({
   isZh,
   canRun,
   argument,
+  coverage,
   onArgument,
   onRun,
   onStop,
@@ -103,6 +189,16 @@ export function FlowRunner({
           </button>
         )}
       </header>
+
+      {coverage ? (
+        <CoverageLine
+          argument={argument}
+          coverage={coverage}
+          disabled={running}
+          isZh={isZh}
+          onArgument={onArgument}
+        />
+      ) : null}
 
       {placeholder ? (
         <input

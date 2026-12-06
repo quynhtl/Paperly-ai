@@ -14,6 +14,11 @@ reading.
 2. `mcp__research_state__get_watch_profile` — `keywords`, `arxivCategories`,
    `corePapers`, `followedAuthors`, `venues`, and `lastDaily`: the start of the
    window. No `lastDaily` means cover the last 7 days, not all of time.
+
+   **If the command carried `since <date>`, that date is the window start and
+   `lastDaily` is ignored.** The user chose it in the window, usually because
+   the last run was an hour ago and they want a wider look; say in your report
+   which start you used. Nothing else about the flow changes.
 3. `mcp__research_state__get_negative_ids` — everything the user has dropped
    before. These never appear again, and they are the negative examples for
    `s2_recommend`.
