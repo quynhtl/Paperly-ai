@@ -31,6 +31,7 @@ export interface FlowRunnerProps {
 /** Flows that take something after the command. */
 const FLOW_ARGUMENT: Partial<Record<FlowId, string>> = {
   "conference-sweep": "ICLR 2027",
+  read: "item keys or titles, or leave empty for the newest digest",
   "related-work": "the section to write",
   experiment: "the idea's id",
 };

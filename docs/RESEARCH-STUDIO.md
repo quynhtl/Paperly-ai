@@ -784,14 +784,15 @@ nobody agreed to. Keep stays what it was: a verdict in Paperly's own state.
 **Nothing is copied and nothing is removed.** A paper already in the library is
 *filed*: looked up by its Zotero key when it came from the library in the first
 place, then by DOI, then by an arXiv id in `archiveID` or the URL, then by exact
-title, and only then created. No PDF is fetched -- that is the user's click and
-arXiv's bandwidth. "Not for me" after a filing stops the recommendations and
-leaves the item alone.
+title, and only then created. A paper that has to be created is looked up by its
+identifier, which brings its open-access PDF with it (phase 7, below). "Not for
+me" after a filing stops the recommendations and leaves the item alone.
 
 **It is the user's click, and only the user's.** No flow, no subagent and no
-tool reaches `fileKeptToLibrary`; `add_to_library` remains a card a Coordinator
-may ask for, and the asking is all it can do. The in-app harness refuses every
-selector inside `.pr-gate`, and the confirm card is one.
+tool reaches `fileKeptToLibrary`. A Coordinator's only route into the library is
+the `add_to_library` card, and that card is the user's click too -- it does
+nothing until they press Allow. The in-app harness refuses every selector inside
+`.pr-gate`, and the confirm card is one.
 
 The decisions about what an item looks like -- type, fields, creators, tags,
 note -- are in `libraryPlan.ts`, where a test can hold them still.
@@ -1225,16 +1226,202 @@ running, when there is no project, when the watch profile belongs to another
 project, or when `claude` is not installed -- and in that last case it says
 nothing, because the window already says it and a timer is not the place to
 complain every five minutes.
+
+## Phase 7: the paper a digest found was never read
+
+A real `/ideate` run ended by refusing to run: *"I didn't rerun ideation.
+Nothing it would work from has changed since the last run earlier today."* The
+report was accurate -- four keynotes, the same ten gaps, five ideas, three of
+them rated -- and the refusal was still wrong twice over. The user had pressed
+Run, which is a decision; and the reason nothing had changed was a hole in the
+surface, not a quiet week.
+
+### The chain had two breaks in it, not one
+
+`/ideate` reasons from **keynotes**. `gap-analyst` reads the `assumptions` and
+`limitations` fields of every keynote and puts them side by side; `ideator`
+reads keynotes for the methods actually available. A keynote exists only
+because a `reader` opened a PDF in the user's library.
+
+The flows that find papers -- `/daily-digest`, `/weekly-citations`,
+`/conference-sweep` -- write `candidates`: a title, a date, a score and a
+reason. Nothing more; a scout never opens a paper. So:
+
+1. **A scored paper could not get into the library.** `request_approval` with
+   `kind: "add_to_library"` drew its card and took the user's answer, and an
+   `allowed` answer then did *nothing at all*: `researchService` acted only on
+   `run_experiment` and `write_file`, and no tool in the tree can create an
+   item (`mcp__paperly__*` searches, reads and annotates; there is no
+   `add_item`). `markAddedToLibrary` existed in the store and had no caller.
+   Allowing the card was a click into the void.
+2. **A paper in the library could not be read on purpose.** Only
+   `/new-project` (three to six seed papers) and `/related-work` (holes in one
+   section) delegate to `reader`. Neither is a way to say "read these four".
+
+So a project read four papers on the day it was created and never read another
+one. Every digest after that scored titles against a corpus that could not
+grow. `/ideate` was right that nothing had changed; it was looking at a chain
+with both ends disconnected.
+
+### What Paperly does when the card is allowed
+
+The same thing it already does for `write_file`: the work itself, so that what
+lands is what the user read on the card.
+
+`add_to_library` now carries `paper_ids` -- the ids `upsert_paper` and
+`get_candidates` hand out. `addApprovedPapers` turns those ids into kept papers
+and hands them to **`fileKeptPapers`, the same function the All papers button
+calls**. Two ways in, one thing done: the project's collection, the two tags,
+the provenance note, the duplicate check. A paper the gate added and a paper the
+user clicked in are the same item on the shelf, and there is one place to fix
+when filing changes.
+
+What that one path now does per paper:
+
+1. looks for it in the library already, by Zotero key, DOI, arXiv id and then
+   exact title, and reports it as `already` rather than making a duplicate;
+2. runs **Zotero's own "Add Item by Identifier"**: `Zotero.Translate.Search`
+   with `{arXiv}` or `{DOI}`, lenient about translators, `saveAttachments:
+   true`. That flag is the point -- the translator brings down the open-access
+   file, which is how the item ends up with a *Preprint PDF* beside its
+   metadata, exactly as the toolbar's own lookup does. Two minutes is the cap:
+   a lookup that hangs is a flow that hangs;
+3. falls back, when there is no identifier or the lookup finds nothing, to an
+   item built from what the digest already knew (`libraryPlan.ts`), plus
+   `Zotero.Attachments.importFromURL` for a PDF link that can be worked out
+   (arXiv's `/pdf/`, OpenReview's `pdf?id=`, or a `.pdf` URL);
+4. writes the Zotero item key into the new `papers.item_key` column and marks
+   the paper added -- on both routes, because the key is the thing `reader` is
+   given later;
+5. answers the Coordinator with `added`, one entry per paper, each holding
+   `paper_id`, `item_key`, `how` and `has_file`.
+
+That answer is what makes the next step possible: `reader` is given an **item
+key**, and until now nothing in the state could produce one.
+
+The split between files stays where it was. `libraryPlan.ts` is everything a
+test can hold still without a library: the paper's identity, the identifier to
+look it up by, the PDF to fall back on, the item type, the fields, the note.
+`library.ts` is the half that needs the app. `libraryAdd.ts` is only the two
+ends of the gate -- which ids a card is asking for, and the sentence the
+Coordinator reports.
+
+Two identity rules are in the tests because real runs broke on them.
+`DOI:10.1109` on its own is not a DOI -- a run once recorded a paper under a DOI
+prefix with an unrelated number. And `arXiv:2612.01503` is an arXiv id whatever
+`source` the row carries: reading only `source === "arxiv"` missed every paper
+Hugging Face and Semantic Scholar handed back, which could then neither be
+matched against the library nor looked up.
+
+**A record with no file is not a paper that can be read.** `read_pages` has
+nothing to return for it. The report names those items separately, `reader` is
+told to write no keynote from an abstract, and `/read` reports them as unread.
+A thin keynote is worse than none: everything downstream treats a keynote as
+"this paper has been read".
+
+### `/read`, the ninth flow
+
+One command between the flows that find papers and the flows that reason about
+them. It takes item keys, paper ids, or a few words of a title; given nothing,
+it reads the newest digest, keeps the rows already in the library, drops what
+has a keynote, and proposes the three to six highest-scoring of the rest. If
+nothing in that digest is in the library, it asks for the top few with
+`add_to_library` and reads them in the same run.
+
+Then one `reader` per paper, all in one message, capped at six -- more is a
+budget question for the user, not a default.
+
+**Identity is the trap in it.** A paper is `(source, source_id)`, so a reader
+given a library item key and left to itself files its keynote under
+`library:<key>` while the digest's row says `arxiv:2511.01234`. Two rows, same
+paper, and the keynote does not answer for the candidate. So `/read` passes the
+candidate's own source and id down, and `reader.md` says why.
+
+### Telling a second run from a repeat
+
+`/ideate` now opens with a stage 0 that reads what the state holds and says, in
+one line, which of four runs this is: everything, gaps on newly-read keynotes
+only, the council on ideas nobody rated, or -- when nothing is missing -- the
+ranking that exists plus the one command that would give the flow new material.
+An idea sitting at exactly 1500 with no forum posts has never been argued
+about; `councilIdeas` capped the last run, and rating it is worth more than a
+fourth round on an idea that has been through three.
+
+That needed a fact the state did not hold: **when a keynote was written**.
+`keynotes.written_at` and a `since` on `get_keynotes` answer "has anything been
+read since my last run", which is the question a second run actually has. The
+column defaults to 0, so keynotes written before it existed read as "always
+been there" rather than as new.
+
+And the rule behind all of it, in `CLAUDE.md`: *running is the user's decision,
+not yours*. The budget is a reason to stop part way and say where, or to ask
+for more with `kind: "budget"`. It is not a reason to decline to start.
+
+### What the in-app run found
+
+Run on the dev profile, 2026-12-06, against the real `Agent gaps` project (145
+papers, 125 scored, 4 keynotes). `/read` with no argument asked for the top
+three of the newest digest; the user allowed the card.
+
+- **The adding works.** Three items, all through the lookup path. Two arXiv
+  preprints arrived with their PDF (14 and 22 pages, `read_pages` reads them);
+  the third resolved to its published version in *Neurocomputing*, which has no
+  open-access file, and the report said so rather than pretending. The item
+  keys went back to the Coordinator in the gate's answer.
+- **Identity held.** The two keynotes written afterwards attached to the
+  existing `arxiv:2612.01503` and `arxiv:2612.05288` rows. No second paper row
+  for either, which is the trap `/read` passes the candidate's source down to
+  avoid.
+- **The keynotes are usable by `/ideate`:** 1138 and 1347 characters of
+  assumptions, 1457 and 2241 of limitations, pages cited. That is the material
+  the surface could not produce before.
+- **Migrations ran on a database that already existed.** `papers.item_key` and
+  `keynotes.written_at` appeared; 145 papers, 125 candidates, 10 gaps, 6 ideas
+  and the four old keynotes all survived, and the old keynotes read `0`, which
+  is what makes them "always been there" rather than new.
+
+### A rate limit that hung the flow for an hour
+
+The first run of `/read` added the papers and then **stopped**, with no stages,
+no report and nothing on screen to say why. The Coordinator's last line in its
+transcript is a `mcp__paperly__find_related` call with no result.
+
+`paperTools.ts` asks for it with `successCodes: [200]`, so Semantic Scholar's
+429 **throws** -- and on a throw `Zotero.HTTP.request` retries by itself, on
+its own schedule: 2.5 s, 5, 10, 20, 40, 60, 120, 240, 300, for up to an hour
+(`xpcom/http.js`). The debug log shows it: `Delaying 60000 ms`, then
+`Delaying 120000 ms`. Inside an MCP tool that is not a retry, it is a hang --
+longer than the CLI's 600 s tool timeout and far longer than the four-minute
+stall notice, and the flow is simply over.
+
+`errorDelayMax: 0` now. A rate limit comes back as an answer, `find_related`
+already reports a source that failed, and `CLAUDE.md` already tells the
+Coordinator what to do with one. The tool is shared with Paperly Agent, which
+had the same exposure in the reader chat.
+
+### What this does not fix
+
+- **Nothing goes in the user's own collections.** The item lands in
+  `Research Studio / <project name>` and nowhere else; which of their own
+  shelves it belongs on is a judgement Paperly does not make.
+- **The translator is a network call to someone else's service.** A lookup that
+  hangs is cut off after 120 s and falls through to the metadata path, which is
+  thinner but local.
+- **A paywalled paper arrives without a file.** Nothing here can change that;
+  what it can do is say so instead of filing a keynote from the abstract.
+- **Nothing reads the library's own new items.** A paper the user adds with the
+  connector is visible to `/read` by title, but no flow notices it arriving.
+
 ## TODO
 
-Phases 0–5 are built; 6 is not. What is left:
+Phases 0–7 are built. What is left:
 
-
-- **Phase 6, the scheduler.** Nothing is built. `watch_profiles.last_daily` and
-  `last_weekly` are already written by the flows, so a scheduler has the state
-  it needs; what is missing is a timer in `researchService.ts`, a pref for the
-  hour, and the decision that an unattended run answers every gate `queued`
-  (the path is implemented and tested, never exercised on a timer).
+- **`/ideate`'s stage 0 has not been run in the app.** `/read` and the
+  library-adding path have (see above); the rerun logic is unit-tested only,
+  and a real run of the council is the expensive one to check.
+- **The scheduler has never fired on a timer in a release build.** It was
+  exercised on the dev profile; the five-minute tick means a real day of use is
+  the first honest test.
 - **Keep/Drop → `negative_ids`.** `recordDigestFeedback` and `get_negative_ids`
   are implemented and unit-tested, and the scout reads them, but the loop has
   not been closed through the window: nobody has yet dropped a paper in the

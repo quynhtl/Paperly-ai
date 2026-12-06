@@ -25,6 +25,8 @@ export const KEPT_TAG = "Paperly: kept";
 const ARXIV_IN_URL = /arxiv\.org\/(?:abs|pdf|html)\/([^\s?#]+?)(?:v\d+)?(?:\.pdf)?(?:[?#].*)?$/i;
 /** A DOI, in a doi.org link or on its own. */
 const DOI_ANYWHERE = /\b(10\.\d{4,9}\/[^\s"'<>]+)/;
+/** "arXiv:2612.01503v2", the shape every scholar tool hands back. */
+const ARXIV_PREFIX = /^arxiv:\s*(.+?)(?:v\d+)?$/i;
 
 const tidyDoi = (doi: string): string => doi.replace(/[.,;)]+$/, "");
 
@@ -47,15 +49,60 @@ export function paperIdentity(
   const fromId = DOI_ANYWHERE.exec(id);
   const fromLink = DOI_ANYWHERE.exec(link);
   const arxivLink = ARXIV_IN_URL.exec(link);
+  // The scholar tools hand back "arXiv:2612.01503" whatever found it, so a
+  // Hugging Face or Semantic Scholar row carries an arXiv id in its own
+  // source_id while its link points at huggingface.co. Reading only
+  // `source === "arxiv"` missed every one of those -- measured on a real
+  // project, where the paper could neither be matched nor looked up.
+  const prefixed = ARXIV_PREFIX.exec(id);
   return {
     doi: fromId ? tidyDoi(fromId[1]) : fromLink ? tidyDoi(fromLink[1]) : null,
     arxivId:
       source === "arxiv" && id
         ? id.replace(/v\d+$/, "")
-        : arxivLink
-          ? arxivLink[1]
-          : null,
+        : prefixed
+          ? prefixed[1]
+          : arxivLink
+            ? arxivLink[1]
+            : null,
   };
+}
+
+/**
+ * The identifier Zotero's own "Add Item by Identifier" takes.
+ *
+ * Handing the lookup an identifier rather than metadata is what gets the file:
+ * the translator resolves the record *and* its open-access PDF, which is the
+ * difference between an item `reader` can read and a row that only looks like
+ * one. Null means there is nothing to look up and the item has to be built
+ * from what the digest already knew.
+ */
+export function lookupIdentifier(paper: PaperRecord): { arXiv: string } | { DOI: string } | null {
+  const { doi, arxivId } = paperIdentity(paper.source, paper.sourceId, paper.url);
+  if (arxivId) {
+    return { arXiv: arxivId };
+  }
+  return doi ? { DOI: doi } : null;
+}
+
+/**
+ * A PDF to fetch when the lookup found nothing.
+ *
+ * Only links that are a PDF or that are certain to redirect to one. A guess
+ * here does not produce a thin item, it produces an item with an HTML page
+ * saved as a PDF attachment, which is worse: `reader` would read it.
+ */
+export function pdfUrlFor(paper: PaperRecord): string {
+  const { arxivId } = paperIdentity(paper.source, paper.sourceId, paper.url);
+  if (arxivId) {
+    return `https://arxiv.org/pdf/${arxivId}`;
+  }
+  const url = (paper.url || "").trim();
+  if (/^https?:\/\//i.test(url) && /\.pdf($|[?#])/i.test(url)) {
+    return url;
+  }
+  const forum = /openreview\.net\/(?:forum|pdf)\?id=([^\s&#]+)/i.exec(url);
+  return forum ? `https://openreview.net/pdf?id=${forum[1]}` : "";
 }
 
 /* ------------------------------------------------------------- item shape */

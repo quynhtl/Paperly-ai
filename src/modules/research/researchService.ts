@@ -11,14 +11,17 @@ import { getPref, setPref } from "../../utils/prefs";
 import { ENGINE_LABELS, getCliStatus } from "../agent/cli";
 import type { CliStatus } from "../agent/cli";
 import { endpointURL } from "../agent/endpoint";
-import { gateRoute } from "./gateRoute";
-import { dueFlow, nextRun, normalizeDay, normalizeHour, stampFromPref } from "./schedule";
-import type { ScheduleAttempts, SchedulePrefs, ScheduledFlow } from "./schedule";
 import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
 import { applyVerdict, latestPerPaper, newestRunPerFlow, verdictFor } from "./digest";
-import { fileKeptPapers } from "./library";
+import { gateRoute } from "./gateRoute";
+import { fileKeptPapers, hasReadableFile } from "./library";
 import { papersToFile } from "./libraryPlan";
+import type { KeptPaper } from "./libraryPlan";
+import { paperIdsFrom, summarize } from "./libraryAdd";
+import type { AddOutcome } from "./libraryAdd";
+import { dueFlow, nextRun, normalizeDay, normalizeHour, stampFromPref } from "./schedule";
+import type { ScheduleAttempts, SchedulePrefs, ScheduledFlow } from "./schedule";
 import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
 import { flowCommand } from "./researchFlags";
 import { startFlow } from "./researchRunner";
@@ -646,6 +649,19 @@ async function requestApproval(request: {
       payload: { ...request.payload, ...(result.payload ?? {}), ...written },
     };
   }
+  // Adding a paper is the other thing Paperly has to carry out itself: no tool
+  // in the tree can put an item in the library, so before this branch existed
+  // an allowed card changed nothing and the paper stayed unread for ever.
+  if (result.answer === "allowed" && request.kind === "add_to_library") {
+    const added = await addApprovedPapers(flow, request.projectId, {
+      ...request.payload,
+      ...(result.payload ?? {}),
+    });
+    return {
+      answer: result.answer,
+      payload: { ...request.payload, ...(result.payload ?? {}), ...added },
+    };
+  }
   return result;
 }
 
@@ -677,6 +693,148 @@ async function writeApprovedFile(
   flow.run.notices = [...flow.run.notices, `Saved ${plan.parts.join("/")} in ${flow.workspace}`];
   notify(true);
   return { written_to: path };
+}
+
+/* ------------------------------------------------- adding to the library */
+
+/**
+ * Carries out an allowed `add_to_library` card, and answers with the item keys.
+ *
+ * Before this existed the card was a click into the void: the service acted
+ * only on `run_experiment` and `write_file`, and no tool in the tree can create
+ * an item -- so a paper the user said yes to stayed outside the library, was
+ * never read, and never became a keynote `/ideate` could think with.
+ *
+ * It goes through the **same** filing path as the All papers button
+ * (`library.ts`): one collection per project, the tags, the provenance note,
+ * the duplicate check, and the identifier lookup that brings the PDF. Two
+ * routes in, one thing done, so a paper added by a gate and a paper added by
+ * the user are the same item on the shelf.
+ *
+ * The answer matters as much as the adding: `reader` is given an item key, and
+ * until this call there was no way for the state to produce one.
+ */
+async function addApprovedPapers(
+  flow: ActiveFlow,
+  projectId: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const paperIds = paperIdsFrom(payload);
+  if (!paperIds.length) {
+    return { add_to_library_error: summarize([]) };
+  }
+  const project = projects.find((entry) => entry.id === projectId);
+  let state: ResearchStateStore;
+  try {
+    state = await getStore();
+  } catch (error) {
+    return { add_to_library_error: `Paperly could not open the research state: ${errorMessage(error)}` };
+  }
+
+  // The corpus row is where the tags and the provenance note come from: which
+  // flow found this paper, when, and what it was scored on.
+  const byPaper = new Map(corpus.map((entry) => [entry.paper.id, entry]));
+  const wanted: KeptPaper[] = [];
+  const outcomes: AddOutcome[] = [];
+  for (const paperId of paperIds) {
+    const paper = await state.getPaper(paperId).catch(() => null);
+    if (!paper || paper.projectId !== projectId) {
+      outcomes.push({
+        paperId,
+        title: paperId,
+        itemKey: "",
+        how: "failed",
+        hasFile: false,
+        problem: "no paper with that id in this project",
+      });
+      continue;
+    }
+    if (paper.addedToLibrary && paper.itemKey) {
+      // Whether it has a file is read off the item, not assumed. "Already
+      // added" and "already readable" are different answers, and `reader` is
+      // told not to write a keynote for a paper with no pages.
+      const existing = (await Zotero.Items.getByLibraryAndKeyAsync(
+        Zotero.Libraries.userLibraryID,
+        paper.itemKey,
+      )) as Zotero.Item | false;
+      outcomes.push({
+        paperId,
+        title: paper.title,
+        itemKey: paper.itemKey,
+        how: "already",
+        hasFile: existing ? hasReadableFile(existing) : false,
+        problem: existing ? "" : "the item key is recorded but the item is no longer in the library",
+      });
+      continue;
+    }
+    const entry = byPaper.get(paperId);
+    if (!entry) {
+      outcomes.push({
+        paperId,
+        title: paper.title,
+        itemKey: "",
+        how: "failed",
+        hasFile: false,
+        problem: "this paper has no scoring run, so there is nothing to file it under",
+      });
+      continue;
+    }
+    wanted.push({ paper, candidate: entry.candidate });
+  }
+
+  if (wanted.length) {
+    try {
+      const flowNames = Object.fromEntries(FLOW_IDS.map((id) => [id, FLOW_LABELS[id]]));
+      const result = await fileKeptPapers(project?.name || "Untitled project", wanted, flowNames);
+      for (const filed of result.filed) {
+        await state.markAddedToLibrary(filed.paperId, filed.itemKey).catch((error) => {
+          Zotero.logError(error as Error);
+        });
+        outcomes.push({
+          paperId: filed.paperId,
+          title: filed.title,
+          itemKey: filed.itemKey,
+          how: filed.how,
+          hasFile: filed.hasFile,
+          problem: "",
+        });
+      }
+      for (const failure of result.failures) {
+        outcomes.push({
+          paperId: failure.paperId,
+          title: failure.title,
+          itemKey: "",
+          how: "failed",
+          hasFile: false,
+          problem: failure.message,
+        });
+      }
+      if (result.filed.length) {
+        flow.run.notices = [
+          ...flow.run.notices,
+          `Filed in ${result.collectionPath}.`,
+        ];
+      }
+    } catch (error) {
+      return { add_to_library_error: `Paperly could not file those papers: ${errorMessage(error)}` };
+    }
+  }
+
+  const report = summarize(outcomes);
+  flow.run.notices = [...flow.run.notices, report];
+  notify(true);
+  await loadResearchState();
+  return {
+    added: outcomes.map((row) => ({
+      paper_id: row.paperId,
+      item_key: row.itemKey,
+      title: row.title,
+      how: row.how,
+      has_file: row.hasFile,
+      ...(row.problem ? { problem: row.problem } : {}),
+    })),
+    report,
+  };
 }
 
 /**
@@ -1168,7 +1326,9 @@ export async function fileKeptToLibrary(): Promise<void> {
       flowNames,
     );
     for (const paper of result.filed) {
-      await opened.markAddedToLibrary(paper.paperId);
+      // The item key is what `reader` is handed later, so it is stored with
+      // the flag rather than only reported here.
+      await opened.markAddedToLibrary(paper.paperId, paper.itemKey);
     }
     if (result.filed.length) {
       await opened.recordDecision(
@@ -1213,6 +1373,7 @@ const FLOW_LABELS: Record<FlowId, string> = {
   "daily-digest": "daily digest",
   "weekly-citations": "weekly citations",
   "conference-sweep": "conference sweep",
+  read: "read",
   "related-work": "related work",
   ideate: "ideate",
   experiment: "experiment",

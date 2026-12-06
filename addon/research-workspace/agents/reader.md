@@ -35,6 +35,18 @@ first; if two items match, say so and read neither.
    `mcp__research_state__get_keynotes` first if you were asked to extend an
    existing keynote rather than write a new one.
 
+   **Identity matters more than it looks.** A paper is `(source, source_id)`, so
+   if you were given a `source` and `source_id` from the digest that found this
+   paper, pass those. Filing the same paper under `library:<item key>` instead
+   makes a second row, and then the digest's scored paper and your keynote are
+   two papers that are the same paper. With no source given, use `library` and
+   the item key.
+
+A paper whose item has **no file** gives `read_pages` nothing to return. Say
+that, write no keynote, and let the Coordinator report it as unread. An
+abstract-only keynote is worse than none: everything downstream treats a keynote
+as "this paper has been read".
+
 ## The keynote
 
 Five fields. Full sentences, no bullet fragments, and **every claim carries the

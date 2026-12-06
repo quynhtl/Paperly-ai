@@ -995,6 +995,39 @@ test("the short form still carries what a scout needs to recognise a paper", asy
   assert.match(result.text, /pa0 0\.4 — Paper number 0 with a title/);
 });
 
+test("a candidate already in the library carries the item key reader is given", async () => {
+  // Without this mark, a flow can see that a paper was scored but not that it
+  // can be read right now, which is the whole difference /read turns on.
+  const papers = titled(2);
+  papers[0].addedToLibrary = 1;
+  papers[0].itemKey = "ABCD1234";
+  const store = fakeStore({
+    getCandidates: () => Promise.resolve(scored(2)),
+    getPapers: () => Promise.resolve(papers),
+  });
+
+  const brief = await call("get_candidates", {}, inFlow, deps({ store }));
+  assert.match(brief.text, /pa0 .*\[library ABCD1234\]/);
+  assert.ok(!/pa1 .*\[library/.test(brief.text), "a paper nobody added must not look added");
+
+  const full = await call("get_candidates", { detail: "full" }, inFlow, deps({ store }));
+  assert.match(full.text, /\[library ABCD1234\]/);
+});
+
+test("keynotes can be asked for by when they were written", async () => {
+  let asked = null;
+  const store = fakeStore({
+    getKeynotes: (projectId, paperIds, since) => {
+      asked = { projectId, paperIds, since };
+      return Promise.resolve([]);
+    },
+  });
+  const result = await call("get_keynotes", { since: 1700000000000 }, inFlow, deps({ store }));
+  assert.equal(asked.paperIds, undefined);
+  assert.equal(asked.since, 1700000000000, "the window has to reach the store, or every run looks new");
+  assert.match(result.text, /\/read is the flow that changes that/);
+});
+
 /* --------------------------- the gate that could only ever add rows */
 
 test("the noise gate can finally take a row out", async () => {

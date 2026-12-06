@@ -79,6 +79,14 @@ export const RESEARCH_MIGRATIONS: string[] = [
   // Which flow's run scored this paper. Before this, every watching flow drew
   // the same newest run, whichever one had written it.
   `ALTER TABLE candidates ADD COLUMN flow TEXT NOT NULL DEFAULT ''`,
+  // When a keynote was written. Before this, nothing could tell a flow which
+  // papers had been read *since* its own last run, so "has anything new been
+  // read?" had no answer and `/ideate` could only guess at it.
+  `ALTER TABLE keynotes ADD COLUMN written_at INTEGER NOT NULL DEFAULT 0`,
+  // The Zotero item this paper became when the user allowed add_to_library.
+  // Before this, the corpus knew a paper was in the library but not which item
+  // it was, so nothing could ask `reader` to read it.
+  `ALTER TABLE papers ADD COLUMN item_key TEXT NOT NULL DEFAULT ''`,
 ];
 
 export function alreadyApplied(message: string): boolean {
@@ -106,6 +114,7 @@ export const RESEARCH_SCHEMA: string[] = [
     year INTEGER,
     published TEXT NOT NULL DEFAULT '',
     added_to_library INTEGER NOT NULL DEFAULT 0,
+    item_key TEXT NOT NULL DEFAULT '',
     url TEXT NOT NULL
   )`,
   // What upsertPaper keys on: a paper is the same paper when the project and the
@@ -120,7 +129,8 @@ export const RESEARCH_SCHEMA: string[] = [
     experiments TEXT NOT NULL,
     assumptions TEXT NOT NULL,
     limitations TEXT NOT NULL,
-    pages TEXT NOT NULL
+    pages TEXT NOT NULL,
+    written_at INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS keynotes_paper ON keynotes (paper_id)`,
   `CREATE TABLE IF NOT EXISTS claims (
@@ -464,6 +474,7 @@ function paperFrom(row: Row): PaperRecord {
     year: row.year === null || row.year === undefined ? null : Number(row.year),
     published: String(row.published ?? ""),
     addedToLibrary: Number(row.added_to_library) || 0,
+    itemKey: String(row.item_key ?? ""),
     url: String(row.url ?? ""),
   };
 }
@@ -478,6 +489,7 @@ function keynoteFrom(row: Row): KeynoteRecord {
     assumptions: String(row.assumptions ?? ""),
     limitations: String(row.limitations ?? ""),
     pages: numberListFrom(row.pages),
+    writtenAt: Number(row.written_at) || 0,
   };
 }
 
@@ -672,8 +684,8 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
     // did know: the sources differ in what they report about the same paper.
     const published = paper.published ?? (existing ? String(existing.published ?? "") : "");
     await run(
-      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, year, published, added_to_library, url)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, year, published, added_to_library, item_key, url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         id,
         projectId,
@@ -685,6 +697,9 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
         year,
         published,
         existing ? Number(existing.added_to_library) || 0 : 0,
+        // REPLACE rewrites the whole row, so anything the scout does not know
+        // has to be carried over by hand or a rescore loses the library link.
+        existing ? String(existing.item_key ?? "") : "",
         paper.url ?? "",
       ],
     );
@@ -840,8 +855,13 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       return (await rows(`SELECT * FROM papers WHERE project_id=? ORDER BY title`, [projectId])).map(paperFrom);
     },
 
-    async markAddedToLibrary(paperId: string): Promise<void> {
-      await run(`UPDATE papers SET added_to_library=1 WHERE id=?`, [paperId]);
+    async getPaper(paperId: string): Promise<PaperRecord | null> {
+      const row = await one(`SELECT * FROM papers WHERE id=?`, [paperId]);
+      return row ? paperFrom(row) : null;
+    },
+
+    async markAddedToLibrary(paperId: string, itemKey = ""): Promise<void> {
+      await run(`UPDATE papers SET added_to_library=1, item_key=? WHERE id=?`, [itemKey, paperId]);
     },
 
     async putKeynote(projectId: string, input: KeynoteInput): Promise<KeynoteRecord> {
@@ -857,11 +877,12 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
         assumptions: input.assumptions,
         limitations: input.limitations,
         pages: input.pages ?? [],
+        writtenAt: Date.now(),
       };
       await run(
         `REPLACE INTO keynotes
-           (id, project_id, paper_id, contributions, method, experiments, assumptions, limitations, pages)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
+           (id, project_id, paper_id, contributions, method, experiments, assumptions, limitations, pages, written_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
         [
           id,
           projectId,
@@ -872,19 +893,27 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
           record.assumptions,
           record.limitations,
           toJson(record.pages),
+          record.writtenAt,
         ],
       );
       return record;
     },
 
-    async getKeynotes(projectId: string, paperIds?: string[]): Promise<KeynoteRecord[]> {
+    async getKeynotes(projectId: string, paperIds?: string[], since?: number): Promise<KeynoteRecord[]> {
+      const window = since && since > 0 ? since : 0;
       if (paperIds && paperIds.length) {
         const holes = paperIds.map(() => "?").join(",");
         return (
-          await rows(`SELECT * FROM keynotes WHERE project_id=? AND paper_id IN (${holes})`, [projectId, ...paperIds])
+          await rows(`SELECT * FROM keynotes WHERE project_id=? AND paper_id IN (${holes}) AND written_at>=?`, [
+            projectId,
+            ...paperIds,
+            window,
+          ])
         ).map(keynoteFrom);
       }
-      return (await rows(`SELECT * FROM keynotes WHERE project_id=?`, [projectId])).map(keynoteFrom);
+      return (
+        await rows(`SELECT * FROM keynotes WHERE project_id=? AND written_at>=?`, [projectId, window])
+      ).map(keynoteFrom);
     },
 
     async getClusters(projectId: string): Promise<Cluster[]> {

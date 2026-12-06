@@ -172,6 +172,7 @@ const en: ResearchStrings = {
     "daily-digest": "Daily digest",
     "weekly-citations": "Weekly citations",
     "conference-sweep": "Conference sweep",
+    read: "Read papers",
     "related-work": "Related work",
     ideate: "Gaps and ideas",
     experiment: "Experiment",
@@ -182,6 +183,7 @@ const en: ResearchStrings = {
     "daily-digest": "Scores what appeared since the last run against your question.",
     "weekly-citations": "Who cited your core papers this week, and what they said.",
     "conference-sweep": "One venue's accepted papers, clustered and scored.",
+    read: "Reads papers in your library and writes a keynote for each, which is what the later flows reason from.",
     "related-work": "A related-work section whose every claim carries a verified quote.",
     ideate: "Gaps, then ideas, then a council of four critics over three rounds.",
     experiment: "Plans and runs a small experiment in an isolated worktree.",
@@ -262,8 +264,9 @@ const en: ResearchStrings = {
       `Add ${count} ${count === 1 ? "paper" : "papers"} to My Library?`,
     confirmBody: (path: string) =>
       `They go in **${path}**, tagged \`Paperly: kept\` and with the flow that found them, ` +
-      "each with a short note saying why it was kept. A paper you already have is filed there " +
-      "rather than copied, and no PDF is downloaded. Nothing is ever removed.",
+      "each with a short note saying why it was kept. Paperly looks each one up by its arXiv id " +
+      "or DOI, so an open-access PDF comes with it; a paper you already have is filed there " +
+      "rather than copied. Nothing is ever removed.",
     confirmAdd: "Add to My Library",
     cancel: "Cancel",
     busy: "Adding…",
@@ -329,6 +332,7 @@ const zh: ResearchStrings = {
     "daily-digest": "每日摘要",
     "weekly-citations": "每周引用",
     "conference-sweep": "会议扫描",
+    read: "精读论文",
     "related-work": "相关工作",
     ideate: "空白与想法",
     experiment: "实验",
@@ -395,7 +399,8 @@ const zh: ResearchStrings = {
     confirmTitle: (count: number) => `把 ${count} 篇论文加入我的文库？`,
     confirmBody: (path: string) =>
       `它们会放进 **${path}**，带上 \`Paperly: kept\` 标签和找到它们的流程标签，` +
-      "每篇附一条简短的说明，写清楚当初为什么保留。文库里已有的论文只会被归入该分类，不会复制一份，也不会下载 PDF。任何东西都不会被删除。",
+      "每篇附一条简短的说明，写清楚当初为什么保留。Paperly 会用 arXiv 编号或 DOI 查一遍，开放获取的 PDF 会一起下载；" +
+      "文库里已有的论文只会被归入该分类，不会复制一份。任何东西都不会被删除。",
     confirmAdd: "加入我的文库",
     cancel: "取消",
     busy: "正在加入…",

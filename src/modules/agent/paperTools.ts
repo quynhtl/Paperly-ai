@@ -564,12 +564,25 @@ async function searchLibrary(args: Record<string, unknown>): Promise<McpToolResu
   return { text: lines.join("\n") };
 }
 
+/**
+ * One GET for the look-up tools.
+ *
+ * `errorDelayMax: 0` is the important argument. `successCodes: [200]` makes
+ * Zotero.HTTP throw on a 429, and on a throw it *retries on its own* --
+ * 2.5 s, 5, 10, 20, 40, 60, 120, 240, 300, for up to an hour by default
+ * (xpcom/http.js). Inside an MCP tool that is not a retry, it is a hang: a
+ * real run watched `find_related` sit on Semantic Scholar's 429 through
+ * "Delaying 60000 ms" and "Delaying 120000 ms" until the flow had stalled and
+ * the coordinator had given up, with nothing on screen to say why. A rate
+ * limit is an answer, and the caller already reports a source that failed.
+ */
 async function httpGet(url: string, accept: string): Promise<string> {
   const request = await Zotero.HTTP.request("GET", url, {
     headers: { Accept: accept },
     responseType: "text",
     timeout: 15000,
     successCodes: [200],
+    errorDelayMax: 0,
   } as any);
   return String((request as any).response ?? (request as any).responseText ?? "");
 }

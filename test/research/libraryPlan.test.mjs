@@ -6,8 +6,10 @@ import {
   creatorFor,
   fieldsFor,
   itemTypeFor,
+  lookupIdentifier,
   noteDate,
   paperIdentity,
+  pdfUrlFor,
   papersToFile,
   provenanceNote,
   tagsFor,
@@ -68,6 +70,69 @@ test("a paper is named by its source id or by its link", () => {
     doi: null,
     arxivId: null,
   });
+});
+
+test("an arXiv id handed back with its prefix is still an arXiv id", () => {
+  // The real failure this is here for: the scholar tools answer
+  // "arXiv:2612.01503" whatever found the paper, so a Hugging Face or Semantic
+  // Scholar row carries an arXiv id in its own source_id while its link points
+  // somewhere else. Reading only `source === "arxiv"` missed every one of
+  // those -- the paper could neither be matched against the library nor looked
+  // up, and so could never be read.
+  assert.deepEqual(paperIdentity("hf", "arXiv:2612.01503v2", "https://huggingface.co/papers/2612.01503"), {
+    doi: null,
+    arxivId: "2612.01503",
+  });
+  assert.deepEqual(paperIdentity("s2", "arXiv:cs.CL/0112017", ""), {
+    doi: null,
+    arxivId: "cs.CL/0112017",
+  });
+});
+
+/* -------------------------------------------------------- the look-up */
+
+test("a paper with an arXiv id is looked up by it, which is what gets the PDF", () => {
+  assert.deepEqual(lookupIdentifier(paper()), { arXiv: "2611.02612" });
+});
+
+test("a DOI is the look-up when there is no arXiv id", () => {
+  assert.deepEqual(
+    lookupIdentifier(paper({ source: "s2", sourceId: "s2:149e8e", url: "https://doi.org/10.5555/1234567" })),
+    { DOI: "10.5555/1234567" },
+  );
+});
+
+test("a paper named by nothing the outside world knows gets no look-up", () => {
+  // Null is the answer that sends it down the metadata path, which is a thin
+  // item rather than a wrong one.
+  assert.equal(lookupIdentifier(paper({ source: "manual", sourceId: "notes-from-a-talk", url: "" })), null);
+});
+
+test("an arXiv paper always has a PDF to fall back on", () => {
+  assert.equal(pdfUrlFor(paper()), "https://arxiv.org/pdf/2611.02612");
+});
+
+test("an OpenReview forum link resolves to its PDF", () => {
+  assert.equal(
+    pdfUrlFor(paper({ source: "openreview", sourceId: "xYz123", url: "https://openreview.net/forum?id=xYz123" })),
+    "https://openreview.net/pdf?id=xYz123",
+  );
+});
+
+test("a direct PDF link is used as it is", () => {
+  assert.equal(
+    pdfUrlFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing.pdf" })),
+    "https://example.org/papers/thing.pdf",
+  );
+});
+
+test("a landing page is not passed off as a PDF", () => {
+  // Fetching one would attach an HTML page saved as a PDF, which is worse than
+  // no file: `reader` would read it and report on it.
+  assert.equal(
+    pdfUrlFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing" })),
+    "",
+  );
 });
 
 /* ---------------------------------------------------------- item type */

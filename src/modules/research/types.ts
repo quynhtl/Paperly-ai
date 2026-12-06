@@ -18,6 +18,7 @@ export type FlowId =
   | "daily-digest"
   | "weekly-citations"
   | "conference-sweep"
+  | "read"
   | "related-work"
   | "ideate"
   | "experiment"
@@ -35,6 +36,9 @@ export const FLOW_IDS: FlowId[] = [
   "daily-digest",
   "weekly-citations",
   "conference-sweep",
+  // Between the flows that find papers and the flows that reason about them:
+  // reading is what turns a scored row into something `/ideate` can use.
+  "read",
   "related-work",
   "ideate",
   "experiment",
@@ -103,6 +107,11 @@ export interface PaperRecord {
    * what sorting and scoring use; this is what a person reads.
    */
   published: string;
+  /**
+   * The Zotero item key this paper became, once it was added. Empty until
+   * then, and the only thing that lets a flow ask `reader` to read it.
+   */
+  itemKey: string;
   /** 1 once the user approved adding it to the Paperly library. */
   addedToLibrary: number;
   url: string;
@@ -117,6 +126,9 @@ export interface KeynoteRecord {
   assumptions: string;
   limitations: string;
   pages: number[];
+  /** When it was written, in milliseconds. 0 for keynotes written before this
+   * was recorded -- so "since" questions treat them as having always been there. */
+  writtenAt: number;
 }
 
 export interface ClaimRecord {

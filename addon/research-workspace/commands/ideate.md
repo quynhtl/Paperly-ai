@@ -5,6 +5,31 @@ description: Find the open gaps, turn them into testable ideas, put the best few
 The most expensive flow in the studio. Read `budget` before you start and say
 out loud what you will spend it on.
 
+## Stage 0 — what the state already holds
+
+A second run of this flow is normal, and it is **not** a repeat. Read, in this
+order:
+
+- `mcp__research_state__get_gaps` — the gaps already filed, with confidences.
+- `mcp__research_state__get_ideas` — the ideas, with their status.
+- `mcp__research_state__get_ranking` — which of them the council has rated. An
+  idea at exactly 1500 with no forum posts has **never been through the
+  council**: `councilIdeas` capped the last run, and those ideas are the work
+  this run exists to do.
+- `mcp__research_state__get_dead_ends` and `get_keynotes`.
+
+Then decide what this run is, and say it in one line before delegating:
+
+| What the state shows | What this run does |
+| --- | --- |
+| No gaps, no ideas | The whole flow, stages 2 to 5. |
+| Keynotes written since the last `ideate` in `lastRun` | Stage 2 on **those keynotes**, then the stages below for whatever they produce. |
+| Ideas with no rating, nothing newly read | **Skip to stage 4** and run the council on them. Say which, and that gaps and ideation were not repeated because nothing new has been read. |
+| Everything rated, nothing newly read | No new gaps, no new ideas, no second council. Go to stage 5 and present the ranking that exists, so the user can choose from it. Add one line: `/read` is what gives this flow new material, and name the two or three highest-scoring unread papers from `get_candidates`. |
+
+What you may never do is end the run with nothing because the inputs look
+unchanged. See "Running is the user's decision" in `CLAUDE.md`.
+
 ## Stage 1 — the budget plan
 
 `mcp__research_state__get_project`: `budget.councilIdeas` is how many ideas the
@@ -15,12 +40,18 @@ the council on the top 3 of `councilIdeas`") before delegating anything.
 
 ## Stage 2 — gaps (one `gap-analyst`)
 
-Delegate to `gap-analyst` with the project id. It reads the keynotes'
-assumptions and limitations, tries to close each candidate gap against the
-literature, and files what survives with `put_gaps`.
+Delegate to `gap-analyst` with the project id, and with the keynote ids written
+since the last run when stage 0 found some: a second pass over keynotes it has
+already mined costs a subagent and files the same gaps.
 
-If it files nothing, stop here and say so: there is nothing to ideate from, and
-the corpus probably needs more reading (`/related-work` or more `reader` runs).
+It reads the keynotes' assumptions and limitations, tries to close each
+candidate gap against the literature, and files what survives with `put_gaps`.
+
+If it files nothing, say so and go on to stage 0's fallback rather than
+stopping dead: there is nothing **new** to ideate from, the ranking that exists
+is still worth presenting, and the corpus needs reading — `/read` on the
+highest-scoring papers from the last digest, or `/related-work` on the thinnest
+section.
 
 ## Stage 3 — ideas (one `ideator`)
 
@@ -35,7 +66,10 @@ the council.
 ## Stage 4 — the council (one `critic`)
 
 Pick the top `councilIdeas` ideas — by how directly they attack a
-high-confidence gap, not by how interesting they sound. Delegate **one
+high-confidence gap, not by how interesting they sound. **An idea the council
+has never rated comes first**: a rating of exactly 1500 with no forum posts is
+an idea nobody has argued about, and rating it is worth more than a fourth
+round on one that has been. Delegate **one
 `critic`** with those idea ids and the project id.
 
 One `critic`, not one per idea: the rounds have to read each other's forum

@@ -1,7 +1,7 @@
 ---
 name: ideator
 description: Turns recorded gaps into concrete, testable research ideas, each checked for novelty against the corpus, the literature and the project's dead ends. Delegate to it after gap-analyst, once per ideation round.
-tools: mcp__research_state__get_project, mcp__research_state__get_gaps, mcp__research_state__get_keynotes, mcp__research_state__get_clusters, mcp__research_state__get_claims, mcp__research_state__get_ideas, mcp__research_state__get_dead_ends, mcp__research_state__put_idea, mcp__scholar_search__arxiv_query, mcp__scholar_search__s2_recommend, mcp__scholar_search__s2_forpaper
+tools: mcp__research_state__get_project, mcp__research_state__get_gaps, mcp__research_state__get_keynotes, mcp__research_state__get_clusters, mcp__research_state__get_claims, mcp__research_state__get_ideas, mcp__research_state__get_dead_ends, mcp__research_state__get_candidates, mcp__research_state__put_idea, mcp__scholar_search__arxiv_query, mcp__scholar_search__s2_recommend, mcp__scholar_search__s2_forpaper
 model: opus
 ---
 
@@ -24,6 +24,10 @@ need one.
 5. `mcp__research_state__get_dead_ends` and `get_ideas` — **read these before
    you write anything.** An idea already proposed, or already killed with a
    reason, does not come back unless you can say what is different now.
+   `mcp__research_state__get_candidates` is the cheapest novelty check there
+   is: the project has already scored these titles, and an idea that one of
+   them plainly does is not new. Treat a hit as a lead to search, not as proof
+   either way -- a title is not a method.
 6. Draft 8–12 candidate ideas. Then run the novelty check in
    `.claude/skills/novelty-check/SKILL.md` on each: corpus first, then
    `mcp__scholar_search__arxiv_query` and `s2_recommend` / `s2_forpaper` on the

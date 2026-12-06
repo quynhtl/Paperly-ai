@@ -149,9 +149,11 @@ export interface ResearchStateStore {
   /* papers and keynotes */
   upsertPaper(projectId: string, paper: PaperInput): Promise<PaperRecord>;
   getPapers(projectId: string): Promise<PaperRecord[]>;
-  markAddedToLibrary(paperId: string): Promise<void>;
+  getPaper(paperId: string): Promise<PaperRecord | null>;
+  /** Records that the paper is in the library, and which item it became. */
+  markAddedToLibrary(paperId: string, itemKey?: string): Promise<void>;
   putKeynote(projectId: string, input: KeynoteInput): Promise<KeynoteRecord>;
-  getKeynotes(projectId: string, paperIds?: string[]): Promise<KeynoteRecord[]>;
+  getKeynotes(projectId: string, paperIds?: string[], since?: number): Promise<KeynoteRecord[]>;
   getClusters(projectId: string): Promise<Cluster[]>;
   putClusters(projectId: string, clusters: Cluster[]): Promise<void>;
 

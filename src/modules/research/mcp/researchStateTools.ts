@@ -19,6 +19,7 @@ import type {
   ClaimStatus,
   ExperimentStatus,
   IdeaStatus,
+  PaperRecord,
   PaperSource,
 } from "../types";
 import type { McpHost, McpTool, McpToolResult } from "../../agent/mcpProtocol";
@@ -599,12 +600,18 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     title: "Read keynotes",
     description:
       "The keynotes already saved for this project, optionally only for the paper ids you name. Read before you ask a " +
-      "subagent to read a paper: a keynote that is already here must not be derived twice.",
+      "subagent to read a paper: a keynote that is already here must not be derived twice. Pass `since` -- the `at` of " +
+      "this flow's own last run, from get_project's lastRun -- to ask the question a second run actually has: has " +
+      "anything been read since I last looked?",
     inputSchema: {
       type: "object",
       properties: {
         project_id: PROJECT_ID,
         paper_ids: { type: "array", description: "Only these papers (array of paper ids)." },
+        since: {
+          type: "integer",
+          description: "Only keynotes written at or after this time, in milliseconds since the epoch.",
+        },
       },
       additionalProperties: false,
     },
@@ -1110,9 +1117,12 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
           type: "object",
           description:
             "The thing itself, as an object: the note, the paper, the scope, the plan. The user may edit it before allowing. " +
-            "For write_file give `name` (a plain file name with an extension) and `contents` (the whole text): Paperly writes " +
-            "that file itself once the user allows, and answers with `written_to`, the path to report. For run_experiment the " +
-            "answer carries `run_directory`, the only place the flow may run commands.",
+            "For add_to_library give `paper_ids`, the ids upsert_paper or get_candidates returned -- Paperly looks each one " +
+            "up by its arXiv id or DOI, saves the item with its PDF, and answers with `added`, each entry holding the " +
+            "paper_id and the `item_key` to hand `reader`. For write_file give `name` (a plain file name with an extension) " +
+            "and `contents` (the whole text): Paperly writes that file itself once the user allows, and answers with " +
+            "`written_to`, the path to report. For run_experiment the answer carries `run_directory`, the only place the " +
+            "flow may run commands.",
         },
       },
       required: ["kind", "title", "detail"],
@@ -1600,7 +1610,11 @@ async function run(
         text:
           `Paper ${paper.id} — ${paper.title}${paper.year ? ` (${paper.year})` : ""}\n` +
           `Source: ${paper.source}:${paper.sourceId}${paper.venue ? `, ${paper.venue}` : ""}\n` +
-          `${paper.addedToLibrary ? "Already in the user's library." : "Not in the user's library; that needs request_approval (kind add_to_library)."}`,
+          `${
+            paper.addedToLibrary
+              ? `Already in the user's library${paper.itemKey ? ` as item ${paper.itemKey}` : ""}.`
+              : "Not in the user's library; that needs request_approval (kind add_to_library, payload paper_ids)."
+          }`,
       };
     }
 
@@ -1685,9 +1699,10 @@ async function run(
     case "get_keynotes": {
       const id = project();
       const paperIds = optionalStringList(args, "paper_ids");
-      const keynotes = await store.getKeynotes(id, paperIds);
+      const since = optionalNumber(args, "since");
+      const keynotes = await store.getKeynotes(id, paperIds, since);
       return listResult(
-        `${keynotes.length} keynote(s):`,
+        `${keynotes.length} keynote(s)${since ? " written in that window" : ""}:`,
         keynotes.map((entry) =>
           [
             `${entry.paperId} (keynote ${entry.id})`,
@@ -1696,7 +1711,11 @@ async function run(
             `  limitations: ${cap(entry.limitations, 300)}`,
           ].join("\n"),
         ),
-        paperIds?.length ? "No keynotes for those papers yet." : "No keynotes for this project yet.",
+        paperIds?.length
+          ? "No keynotes for those papers yet."
+          : since
+            ? "No paper has been read since then. /read is the flow that changes that."
+            : "No keynotes for this project yet.",
       );
     }
 
@@ -1805,12 +1824,19 @@ async function run(
       // characters a row the long form fitted ten papers into one answer, and a
       // scout that reads ten of twenty-nine has no way to know it is repeating
       // itself.
+      // The item key is on the line because it is what `reader` is given. A
+      // paper the user has allowed into the library is readable *now*, and a
+      // flow that cannot see which ones those are cannot ask for a reading.
+      const libraryMark = (paper: PaperRecord | undefined): string =>
+        paper?.itemKey ? ` [library ${paper.itemKey}]` : paper?.addedToLibrary ? " [library]" : "";
+
       if (!full) {
         return listResult(
           header,
           candidates.map(
             (entry) =>
-              `${entry.paperId} ${entry.score} — ${cap(titles.get(entry.paperId)?.title ?? "(title not recorded)", 120)}`,
+              `${entry.paperId} ${entry.score} — ${cap(titles.get(entry.paperId)?.title ?? "(title not recorded)", 120)}` +
+              libraryMark(titles.get(entry.paperId)),
           ),
           empty,
           DEDUP_LIMIT,
@@ -1823,7 +1849,8 @@ async function run(
           const paper = titles.get(entry.paperId);
           return (
             `${entry.paperId} score ${entry.score} (rel ${entry.relevance}/qual ${entry.quality}/sig ${entry.signal})` +
-            `${entry.label ? ` [${entry.label}]` : ""} — ${cap(paper?.title ?? "(title not recorded)", 160)}\n` +
+            `${entry.label ? ` [${entry.label}]` : ""} — ${cap(paper?.title ?? "(title not recorded)", 160)}` +
+            `${libraryMark(paper)}\n` +
             `  ${cap(entry.reason, 240)}`
           );
         }),

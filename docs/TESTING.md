@@ -660,7 +660,7 @@ else alone, and that its two MCP endpoints answer only with the right token.
      -H "Content-Type: application/json" \
      --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 
-   # With it: 39 tools from research_state, 7 from scholar_search. The token is
+   # With it: 42 tools from research_state, 7 from scholar_search. The token is
    # extensions.zotero.zotero-webai.agent.research.token in the profile's prefs.
    curl -s -X POST http://127.0.0.1:23119/paperly/research-state \
      -H "Content-Type: application/json" -H "X-Paperly-Token: $TOKEN" \
@@ -701,6 +701,63 @@ else alone, and that its two MCP endpoints answer only with the right token.
 11. Quit the app. No `claude` process is left behind, and
    `<profile>/paperly-research/state.sqlite` is the only file the studio wrote.
 
+#### The scheduler
+
+Off by default, so the first thing to check is that it is off.
+
+1. With a fresh profile, the sidebar's last section reads **On a schedule**,
+   the checkbox is clear, and the line under it says nothing runs unless you
+   press Run. No `claude` process starts, ever, however long the app is left
+   open.
+2. Tick the checkbox. Two dropdowns appear -- an hour and a weekday -- and a
+   line saying which flow is next and when. The note under them has to say that
+   nothing leaves the research state while you are away; that sentence is the
+   feature's promise and a switch that starts an AI process has to make it.
+3. **Set the hour to one that has already passed today and watch nothing
+   happen.** This is the step worth doing by hand: changing the hour resets
+   `scheduleSince` to now, so the instant that just passed is covered and no
+   digest starts. If one starts within five minutes of you touching the
+   dropdown, the `since` floor is broken.
+4. To watch it actually fire, set the hour to the next one coming up, leave the
+   window open, and wait. Within five minutes of the hour the flow list shows
+   `Daily digest` running on its own.
+5. **Close the studio window while that run is going.** Let it finish, then
+   open the window again: anything it wanted -- a paper for the library, a note
+   -- is in the **Waiting on you** queue, not done. Nothing was added to the
+   library.
+6. Untick the checkbox. The dropdowns go, and the next-run line goes with them.
+
+#### Adding a paper, and reading it
+
+This is the chain a digest hangs on: a scored paper is of no use to `/ideate`
+until it is in the library **with its PDF** and a `reader` has been over it.
+Every step below is something that used to look fine and do nothing.
+
+1. Run `/daily-digest`, then `/read` with the argument empty. With nothing from
+   that digest in the library, the flow names the top rows and raises an
+   `add_to_library` card. Allow it.
+2. Look in the library window, under
+   **Research Studio / `<project name>`** -- the same collection the All papers
+   button files into, because both ways in go through one path. The item is
+   there, with a **Preprint PDF** under it: open it, it has to render. It also
+   carries the `Paperly: kept` tag and the *Why Research Studio kept this* note.
+   An item with no attachment means the lookup fell through to the metadata
+   path; the notice in the window says which papers have no file, and that list
+   has to match what you see.
+3. The same run then reads what it added: one `reader` stage per paper, and the
+   report names a keynote id per paper. `get_keynotes` has to show them.
+4. **Allow the same card twice** (run `/read` again on the same paper). The
+   second run reports it as already in the library and does not make a second
+   item or a second `papers` row.
+5. Run `/ideate`. It must not repeat the last run: with newly-read keynotes it
+   says so and runs `gap-analyst` on those; with ideas nobody rated it goes
+   straight to the council; with nothing missing it presents the ranking that
+   exists and names `/read` as the way to get new material. **A run that ends
+   with "I didn't rerun ideation" and nothing else is the bug this was built
+   for.**
+6. Decline an `add_to_library` card. Nothing is added, `added_to_library` stays
+   0, and the flow does not ask again in another shape.
+
 #### The shell gate
 
 A research flow can run shell commands as of phase 5, for `experiment-runner`
@@ -730,31 +787,6 @@ A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in
 `RESEARCH-STUDIO.md` for that.
 
-#### The scheduler
-
-Off by default, so the first thing to check is that it is off.
-
-1. With a fresh profile, the sidebar's last section reads **On a schedule**,
-   the checkbox is clear, and the line under it says nothing runs unless you
-   press Run. No `claude` process starts, ever, however long the app is left
-   open.
-2. Tick the checkbox. Two dropdowns appear -- an hour and a weekday -- and a
-   line saying which flow is next and when. The note under them has to say that
-   nothing leaves the research state while you are away; that sentence is the
-   feature's promise and a switch that starts an AI process has to make it.
-3. **Set the hour to one that has already passed today and watch nothing
-   happen.** This is the step worth doing by hand: changing the hour resets
-   `scheduleSince` to now, so the instant that just passed is covered and no
-   digest starts. If one starts within five minutes of you touching the
-   dropdown, the `since` floor is broken.
-4. To watch it actually fire, set the hour to the next one coming up, leave the
-   window open, and wait. Within five minutes of the hour the flow list shows
-   `Daily digest` running on its own.
-5. **Close the studio window while that run is going.** Let it finish, then
-   open the window again: anything it wanted -- a paper for the library, a note
-   -- is in the **Waiting on you** queue, not done. Nothing was added to the
-   library.
-6. Untick the checkbox. The dropdowns go, and the next-run line goes with them.
 ## Debugging
 
 Zotero launches with `-jsconsole`; errors appear there. The launcher also writes

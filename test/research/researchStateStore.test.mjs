@@ -112,8 +112,17 @@ test("embeddings are (ref_type, ref_id, vec) with the vector in a BLOB", () => {
 test("the columns the records are read back from are there", () => {
   const columns = {
     projects: ["name", "question", "scope", "budget", "created_at", "last_run"],
-    papers: ["title", "authors", "venue", "year", "added_to_library", "url"],
-    keynotes: ["paper_id", "contributions", "method", "experiments", "assumptions", "limitations", "pages"],
+    papers: ["title", "authors", "venue", "year", "added_to_library", "item_key", "url"],
+    keynotes: [
+      "paper_id",
+      "contributions",
+      "method",
+      "experiments",
+      "assumptions",
+      "limitations",
+      "pages",
+      "written_at",
+    ],
     claims: ["project_id", "text", "status", "section"],
     evidence: ["claim_id", "paper_id", "quote", "page", "locator"],
     gaps: ["text", "evidence", "confidence"],
@@ -216,6 +225,26 @@ test("every migration is one SQLite can be asked to run twice", () => {
     // A DROP or a RENAME here would be swallowed as something else and lost.
     assert.match(statement, /^ALTER TABLE \w+ ADD COLUMN /, statement);
   }
+});
+
+test("the item key is declared in both places, or a paper added on one machine is unreadable on the other", () => {
+  // It is the only thing that connects a scored row to a Zotero item, and so
+  // the only way a flow can ask `reader` to read a paper a digest found.
+  const papers = RESEARCH_SCHEMA.find((statement) => /CREATE TABLE IF NOT EXISTS papers/.test(statement));
+  assert.match(papers, /item_key TEXT NOT NULL DEFAULT ''/);
+  assert.ok(
+    RESEARCH_MIGRATIONS.some((statement) => /ALTER TABLE papers ADD COLUMN item_key/.test(statement)),
+  );
+});
+
+test("a keynote records when it was written, in both places", () => {
+  // Without it, "has anything been read since my last run?" has no answer, and
+  // a second /ideate can only guess -- which is what it did.
+  const keynotes = RESEARCH_SCHEMA.find((statement) => /CREATE TABLE IF NOT EXISTS keynotes/.test(statement));
+  assert.match(keynotes, /written_at INTEGER NOT NULL DEFAULT 0/);
+  assert.ok(
+    RESEARCH_MIGRATIONS.some((statement) => /ALTER TABLE keynotes ADD COLUMN written_at/.test(statement)),
+  );
 });
 
 test("the flow column is declared in both places too", () => {
