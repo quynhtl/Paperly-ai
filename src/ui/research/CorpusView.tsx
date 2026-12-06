@@ -13,6 +13,7 @@
 
 import React from "react";
 import { AgentMarkdown } from "../agent/AgentMarkdown";
+import { matchesQuery } from "../../modules/research/corpusSearch";
 import { LIBRARY_PARENT, papersToFile } from "../../modules/research/libraryPlan";
 import type { CorpusEntry, FilingReport } from "../../modules/research/types";
 import { PaperCard } from "./DigestView";
@@ -116,9 +117,17 @@ export function CorpusView({
 }: CorpusViewProps) {
   const strings = researchStrings(isZh);
   const [filter, setFilter] = React.useState<Filter>("all");
+  const [query, setQuery] = React.useState("");
   const [asking, setAsking] = React.useState(false);
   const kept = entries.filter((entry) => entry.kept === true).length;
-  const shown = entries.filter((entry) => matches(entry, filter));
+  // Search and verdict narrow together: "Kept" plus "memory" is the papers
+  // this project kept that are about memory, which is the question somebody
+  // actually has when they come back to a list of a hundred and twenty-five.
+  const shown = entries.filter(
+    (entry) =>
+      matches(entry, filter) && matchesQuery(entry, query, flowNames[entry.candidate.flow] || ""),
+  );
+  const narrowed = shown.length !== entries.length;
   const waiting = papersToFile(entries);
   const path = `${LIBRARY_PARENT} / ${projectName}`;
   // The card closes itself once the filing it asked about has an answer.
@@ -131,8 +140,38 @@ export function CorpusView({
   return (
     <section className="pr-digest">
       <div className="pr-digest-head">
-        <h2 className="pr-section-title">{strings.corpus.heading}</h2>
-        <span className="pr-digest-run">{strings.corpus.count(entries.length, kept)}</span>
+        {/* Named after the project, because the list is one project's and the
+            window holds several -- the count is the first thing read here and
+            "125 papers" says nothing about whose. */}
+        <h2 className="pr-section-title">{strings.corpus.heading(projectName)}</h2>
+        <span className="pr-digest-run">
+          {narrowed
+            ? strings.corpus.countOf(shown.length, entries.length, kept)
+            : strings.corpus.count(entries.length, kept)}
+        </span>
+      </div>
+
+      {/* This is the only view in the studio that is not one run, which makes
+          it the only place a paper can be looked for a second time. At the
+          size a project reaches in a fortnight, scrolling is not looking. */}
+      <div className="pr-search">
+        <input
+          aria-label={strings.corpus.search}
+          className="pr-input pr-search-input"
+          onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
+          placeholder={strings.corpus.search}
+          type="text"
+          value={query}
+        />
+        {query ? (
+          <button
+            className="pr-button pr-button--small pr-search-clear"
+            onClick={() => setQuery("")}
+            type="button"
+          >
+            {strings.corpus.clearSearch}
+          </button>
+        ) : null}
       </div>
 
       <div className="pr-filters">
@@ -187,7 +226,11 @@ export function CorpusView({
       ) : null}
 
       {!shown.length ? (
-        <div className="pr-empty">{strings.corpus.empty}</div>
+        // Two different answers: a project with nothing in it, and a search
+        // that found nothing in a project that is full.
+        <div className="pr-empty">
+          {entries.length ? strings.corpus.noMatch(query || strings.corpus.filters[filter]) : strings.corpus.empty}
+        </div>
       ) : (
         <ol className="pr-digest-list">
           {shown.map((entry) => (

@@ -45,6 +45,28 @@ export const FLOW_IDS: FlowId[] = [
   "draft",
 ];
 
+/**
+ * The four stages the rail groups the flows under.
+ *
+ * Nine equal entries in a column is a list, not an order, and the order is the
+ * thing a new user most needs: a paper has to be found before it can be read,
+ * and read before anything can be thought about it. The groups say that much
+ * without a word of explanation.
+ *
+ * It lives here rather than in the window so that a new flow cannot be added
+ * to `FLOW_IDS` and quietly fail to appear: `FLOW_GROUPS` is checked against
+ * `FLOW_IDS` by a test.
+ */
+export type FlowGroupId = "setup" | "find" | "understand" | "produce";
+
+export const FLOW_GROUPS: { id: FlowGroupId; flows: FlowId[] }[] = [
+  { id: "setup", flows: ["new-project"] },
+  { id: "find", flows: ["daily-digest", "weekly-citations", "conference-sweep"] },
+  // Reading, and the two flows that can only reason about what has been read.
+  { id: "understand", flows: ["read", "related-work", "ideate"] },
+  { id: "produce", flows: ["experiment", "draft"] },
+];
+
 /* ----------------------------------------------------------------- state */
 
 export type ClaimStatus = "proposed" | "verified" | "flagged";

@@ -4,13 +4,15 @@
 // locale switch in the plugin, `isChineseLocale`, and no Vietnamese bundle to
 // switch to); see docs/RESEARCH-STUDIO.md, "Assumptions".
 
-import type { ApprovalKind, FlowId } from "../../modules/research/types";
+import type { ApprovalKind, FlowGroupId, FlowId } from "../../modules/research/types";
 
 export interface ResearchStrings {
   title: string;
   subtitle: string;
   /* project bar */
   project: string;
+  /** The button that opens the project's keywords and its two actions. */
+  projectDetails: string;
   noProject: string;
   newProject: string;
   projectName: string;
@@ -31,6 +33,8 @@ export interface ResearchStrings {
   /* flows */
   flows: Record<FlowId, string>;
   flowHints: Record<FlowId, string>;
+  /** The four headings the rail groups the flows under. */
+  flowGroups: Record<FlowGroupId, string>;
   run: string;
   stop: string;
   running: string;
@@ -87,10 +91,17 @@ export interface ResearchStrings {
   /* all papers */
   corpus: {
     tab: string;
-    heading: string;
+    /** "All papers in Agent gaps" -- which project's list this is. */
+    heading(project: string): string;
     empty: string;
+    /** When a search or a filter has hidden the rest. */
+    noMatch(query: string): string;
+    search: string;
+    clearSearch: string;
     /** "84 papers, 3 kept". */
     count(papers: number, kept: number): string;
+    /** "12 of 125 papers, 3 kept" while a search is narrowing the list. */
+    countOf(shown: number, papers: number, kept: number): string;
     /** How many runs scored this paper; only shown above one. */
     times(runs: number): string;
     /** Which flow's run last scored it, or that it predates the record. */
@@ -144,6 +155,7 @@ const en: ResearchStrings = {
   title: "Paperly Research Studio",
   subtitle: "A coordinator and its research subagents, on your own Claude Code.",
   project: "Project",
+  projectDetails: "Project details",
   noProject: "No project yet",
   newProject: "New project",
   projectName: "Name",
@@ -177,6 +189,12 @@ const en: ResearchStrings = {
     ideate: "Gaps and ideas",
     experiment: "Experiment",
     draft: "Draft",
+  },
+  flowGroups: {
+    setup: "Set up",
+    find: "Find papers",
+    understand: "Read and think",
+    produce: "Produce",
   },
   flowHints: {
     "new-project": "Reads a few papers in your library, maps the corpus, and asks you to approve the scope.",
@@ -250,10 +268,16 @@ const en: ResearchStrings = {
   },
   corpus: {
     tab: "All papers",
-    heading: "All papers",
+    // Named, because the list is one project's and the window holds several.
+    heading: (project: string) => (project ? `All papers in ${project}` : "All papers"),
     empty: "No paper has been scored in this project yet.",
+    noMatch: (query: string) => `Nothing here matches “${query}”.`,
+    search: "Search title, author, venue or why it was kept",
+    clearSearch: "Clear",
     count: (papers: number, kept: number) =>
       `${papers} ${papers === 1 ? "paper" : "papers"}, ${kept} kept`,
+    countOf: (shown: number, papers: number, kept: number) =>
+      `${shown} of ${papers} ${papers === 1 ? "paper" : "papers"}, ${kept} kept`,
     times: (runs: number) => `scored in ${runs} runs`,
     beforeFlows: "before Paperly recorded flows",
     filters: { all: "All", kept: "Kept", dropped: "Not for me", unjudged: "Undecided" },
@@ -311,6 +335,7 @@ const zh: ResearchStrings = {
   title: "Paperly 研究工作室",
   subtitle: "一个协调者和它的研究子智能体，运行在你自己的 Claude Code 上。",
   project: "项目",
+  projectDetails: "项目详情",
   noProject: "还没有项目",
   newProject: "新建项目",
   projectName: "名称",
@@ -337,6 +362,12 @@ const zh: ResearchStrings = {
     ideate: "空白与想法",
     experiment: "实验",
     draft: "起草",
+  },
+  flowGroups: {
+    setup: "开始",
+    find: "找论文",
+    understand: "读与想",
+    produce: "产出",
   },
   run: "运行",
   stop: "停止",
@@ -386,9 +417,14 @@ const zh: ResearchStrings = {
   corpus: {
     ...en.corpus,
     tab: "全部论文",
-    heading: "全部论文",
+    heading: (project: string) => (project ? `${project} 的全部论文` : "全部论文"),
     empty: "这个项目还没有给任何论文评过分。",
+    noMatch: (query: string) => `没有符合“${query}”的论文。`,
+    search: "搜索标题、作者、发表处，或保留它的理由",
+    clearSearch: "清除",
     count: (papers: number, kept: number) => `${papers} 篇，已保留 ${kept} 篇`,
+    countOf: (shown: number, papers: number, kept: number) =>
+      `${papers} 篇中的 ${shown} 篇，已保留 ${kept} 篇`,
     times: (runs: number) => `被 ${runs} 次运行评过分`,
     beforeFlows: "在 Paperly 记录流程之前",
     filters: { all: "全部", kept: "已保留", dropped: "不适合我", unjudged: "未决定" },

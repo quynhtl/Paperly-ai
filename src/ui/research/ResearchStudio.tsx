@@ -25,7 +25,7 @@ import {
 } from "../../modules/research/researchService";
 import { coverageFor } from "../../modules/research/coverage";
 import type { FlowId, ResearchSnapshot } from "../../modules/research/types";
-import { FLOW_IDS, SCORING_FLOWS } from "../../modules/research/types";
+import { FLOW_GROUPS, FLOW_IDS, SCORING_FLOWS } from "../../modules/research/types";
 import type { SidebarTheme } from "../theme";
 import { ApprovalQueue } from "./ApprovalGate";
 import { CorpusView } from "./CorpusView";
@@ -144,17 +144,27 @@ function FlowList({
   const strings = researchStrings(isZh);
   return (
     <nav aria-label={strings.title} className="pr-flows">
-      {FLOW_IDS.map((flow) => (
-        <button
-          aria-current={flow === selected ? "true" : undefined}
-          className={flow === selected ? "pr-flow pr-flow--on" : "pr-flow"}
-          key={flow}
-          onClick={() => onSelect(flow)}
-          type="button"
-        >
-          <span className="pr-flow-name">{strings.flows[flow]}</span>
-          {flow === running ? <span className="pr-dot pr-dot--ok" /> : null}
-        </button>
+      {/* Grouped, because nine equal entries in a column is a list and what a
+          user needs from it is an order: a paper is found, then read, then
+          thought about. The headings say that without a sentence of help, and
+          they come from FLOW_GROUPS so a new flow cannot be added to FLOW_IDS
+          and quietly fail to appear here. */}
+      {FLOW_GROUPS.map((group) => (
+        <div className="pr-flow-group" key={group.id}>
+          <h2 className="pr-flow-group-name">{strings.flowGroups[group.id]}</h2>
+          {group.flows.map((flow) => (
+            <button
+              aria-current={flow === selected ? "true" : undefined}
+              className={flow === selected ? "pr-flow pr-flow--on" : "pr-flow"}
+              key={flow}
+              onClick={() => onSelect(flow)}
+              type="button"
+            >
+              <span className="pr-flow-name">{strings.flows[flow]}</span>
+              {flow === running ? <span className="pr-dot pr-dot--ok" /> : null}
+            </button>
+          ))}
+        </div>
       ))}
       <button
         aria-current={selected === "corpus" ? "true" : undefined}
@@ -221,13 +231,26 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
   return (
     <div className="paperly-research" style={themeVariables(theme, isDark)}>
       <header className="pr-top">
-        <div className="pr-top-main">
-          <h1 className="pr-title">{strings.title}</h1>
-          <p className="pr-subtitle">{strings.subtitle}</p>
+        <div className="pr-top-row">
+          <div className="pr-top-main">
+            <h1 className="pr-title">{strings.title}</h1>
+            <p className="pr-subtitle">{strings.subtitle}</p>
+          </div>
+          <button className="pr-button" onClick={onClose} type="button">
+            {strings.close}
+          </button>
         </div>
-        <button className="pr-button" onClick={onClose} type="button">
-          {strings.close}
-        </button>
+        {/* Which project everything below is about. It governs every pane, so
+            it sits above them rather than first in the rail's list of flows. */}
+        <ProjectPicker
+          busy={busy}
+          isZh={isZh}
+          onCreate={create}
+          onSelect={selectResearchProject}
+          projectId={snapshot.projectId}
+          projects={snapshot.projects}
+          watch={snapshot.watch}
+        />
       </header>
 
       {snapshot.problem ? (
@@ -239,15 +262,6 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
 
       <div className="pr-body">
         <aside className="pr-side">
-          <ProjectPicker
-            busy={busy}
-            isZh={isZh}
-            onCreate={create}
-            onSelect={selectResearchProject}
-            projectId={snapshot.projectId}
-            projects={snapshot.projects}
-            watch={snapshot.watch}
-          />
           <FlowList
             isZh={isZh}
             onSelect={setFlow}

@@ -1836,13 +1836,22 @@
   font: inherit;
 }
 
+/* The header carries two rows: what this window is, and which project it is
+   showing. The project used to be the first item in the rail, above the nine
+   flows -- which read it as a sibling of theirs, and let a long question and a
+   dozen watch keywords push All papers off the bottom of the column. */
 .paperly-research .pr-top {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  flex-direction: column;
+  gap: 10px;
   flex: 0 0 auto;
   padding: 14px 18px 12px;
   border-bottom: 1px solid var(--pr-border);
+}
+.paperly-research .pr-top-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
 }
 .paperly-research .pr-top-main {
   flex: 1 1 auto;
@@ -1888,6 +1897,14 @@
   background: var(--pr-accent);
   color: #fff;
 }
+.paperly-research .pr-button--small {
+  padding: 3px 10px;
+  font-size: 11px;
+}
+.paperly-research .pr-button--on {
+  border-color: var(--pr-accent);
+  background: var(--pr-accent-soft);
+}
 
 .paperly-research .pr-body {
   display: flex;
@@ -1900,7 +1917,7 @@
   gap: 6px;
   flex: 0 0 232px;
   min-height: 0;
-  padding: 14px 12px;
+  padding: 12px 12px 14px;
   border-right: 1px solid var(--pr-border);
   background: var(--pr-panel);
   overflow-y: auto;
@@ -1920,6 +1937,25 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* Nine equal entries in a column is a list; what the rail has to show is an
+   order -- found, then read, then thought about. */
+.paperly-research .pr-flow-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.paperly-research .pr-flow-group + .pr-flow-group {
+  margin-top: 10px;
+}
+.paperly-research .pr-flow-group-name {
+  margin: 0 0 2px;
+  padding: 0 10px;
+  color: var(--pr-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .paperly-research .pr-flow {
   padding: 7px 10px;
@@ -2065,13 +2101,79 @@
   text-transform: uppercase;
 }
 
+/* ---- the project bar, in the header ---- */
+
+.paperly-research .pr-project {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.paperly-research .pr-project-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.paperly-research .pr-project-label {
+  flex: 0 0 auto;
+  color: var(--pr-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.paperly-research .pr-project-select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 220px;
+  font-weight: 600;
+}
+/* The question is what the project *is*, so it stays on screen -- but at full
+   height it was taking a third of the window's chrome. One line, with the rest
+   in the tooltip. */
+.paperly-research .pr-project-question {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--pr-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paperly-research .pr-project-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--pr-border);
+  border-radius: 12px;
+  background: var(--pr-panel);
+  transform-origin: top right;
+  animation: pr-disclose 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes pr-disclose {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paperly-research .pr-project-more {
+    animation: none;
+  }
+}
+
+/* The form that makes a project. It is the whole picker while there is
+   nothing to pick, and it sits in the header like the bar it replaces. */
 .paperly-research .pr-picker {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 12px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--pr-border);
+  max-width: 460px;
 }
 .paperly-research .pr-field {
   display: flex;
@@ -2280,6 +2382,19 @@
 }
 
 /* All papers: the verdict filter. */
+.paperly-research .pr-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+.paperly-research .pr-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.paperly-research .pr-search-clear {
+  flex: 0 0 auto;
+}
 .paperly-research .pr-filters {
   display: flex;
   flex-wrap: wrap;

@@ -1412,6 +1412,102 @@ had the same exposure in the reader chat.
 - **Nothing reads the library's own new items.** A paper the user adds with the
   connector is visible to `/read` by title, but no flow notices it arriving.
 
+## Phase 8: a window you can find a paper in
+
+The All papers view landed and immediately showed the problem it had been
+hiding: 125 rows, no way to look through them, and a rail where the thing that
+*names* the project sat in the same column as the nine things you can do to it.
+The user's words were "rất lộn xộn", and the worry underneath them was that two
+projects' papers were running together.
+
+### They were not mixed, and saying so was half the answer
+
+Every list the window draws is one project's. `buildDigest` reads
+`getCandidates(projectId)` and `getPapers(projectId)`; the library collection is
+`Research Studio / <project name>`, one per project. A second project starts at
+zero.
+
+So nothing had to be separated -- but nothing on screen *said* so either. The
+heading read "All papers" over the number 125, which is a count with no owner.
+It now reads **All papers in `<project>`**. The cheapest fix in this section,
+and the one that answered the actual question.
+
+### The rail had two kinds of thing in one column
+
+Top to bottom it held: the project select, the research question at full
+height, every watch keyword as a chip, a full-width New project button, then
+the nine flows, then All papers. On the user's window the project half came to
+roughly 45% of a 232px column, and All papers -- the view this phase is about --
+was below the fold.
+
+Height was the symptom. The cause is that **which project** is the context
+everything else is read in, and putting it first in a list of flows reads it as
+a tenth flow. It is now the header's second row: the select, the question on
+one line with the rest in its tooltip, and a disclosure holding what is true of
+the project but not needed at a glance -- the watch keywords, and New project.
+
+Two things fell out of that:
+
+- The keyword list is **no longer capped at 8 and 4**. It was capped because it
+  was in a column that could not afford it; in a disclosure it can show all of
+  them, which is what a watch profile is for.
+- `Start a project` (the `/new-project` flow) and `New project` (the button
+  that makes the record) are no longer two near-identical labels two
+  centimetres apart. One is in the rail with the flows it belongs to, the other
+  is in the project disclosure.
+
+### Nine flows, four groups
+
+A column of nine equal buttons is a list. What a rail has to show is an order,
+because the order is the one thing a new user cannot guess and the whole
+surface depends on: a paper is found before it is read, and read before
+anything can be thought about it.
+
+| Group | Flows |
+| --- | --- |
+| Set up | `/new-project` |
+| Find papers | `/daily-digest`, `/weekly-citations`, `/conference-sweep` |
+| Read and think | `/read`, `/related-work`, `/ideate` |
+| Produce | `/experiment`, `/draft` |
+
+`FLOW_GROUPS` lives in `types.ts` next to `FLOW_IDS`, and a test asserts the two
+hold exactly the same flows in exactly the same order. A second list is a
+second place to forget a flow, and a flow missing from the groups is a flow
+with no way to reach it at all.
+
+### Searching the one view that is not a run
+
+`corpusSearch.ts` is pure and is the whole of it: fold the text, split the query
+on spaces, require **every** token.
+
+- **AND, not OR.** Typing a second word means *narrower*. A box where
+  "memory budget" returns everything about memory is a box nobody types twice
+  into.
+- **Substring, not whole word**, so "mem" is already narrowing while it is
+  being typed.
+- **Diacritics come off both sides.** "Nguyen" finds "Nguyễn" and "Nguyễn"
+  finds "Nguyen"; `đ` carries no combining mark, so NFD leaves it alone and it
+  is folded by hand.
+- **The reason is searched, not just the metadata.** "Assumes a fixed memory
+  budget" is how somebody remembers a paper whose title they never read.
+- The fields are joined on `¶` rather than a space, so a token cannot match
+  across the seam between a title and an author.
+
+It narrows **with** the verdict filters rather than replacing them: Kept plus
+"memory" is the question somebody actually has. The count says
+`12 of 125 papers, 9 kept` while anything is narrowing, and the empty state
+tells "this project has scored nothing" apart from "nothing here matches that".
+
+### What this does not do
+
+- **No search in the digest tabs.** A digest is one run on purpose -- it
+  answers "what is new since the last one". Searching inside it would be
+  searching a window that moves. All papers is the view that does not.
+- **No sort.** Newest scoring first, as before. Sorting by score or by title is
+  a real ask and a different one.
+- **The search is not remembered** between openings of the window, or between
+  projects. A query is about the question in your head right now.
+
 ## TODO
 
 Phases 0–7 are built. What is left:

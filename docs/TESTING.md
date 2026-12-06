@@ -758,6 +758,35 @@ Every step below is something that used to look fine and do nothing.
 6. Decline an `add_to_library` card. Nothing is added, `added_to_library` stays
    0, and the flow does not ask again in another shape.
 
+#### The window's layout, and finding a paper again
+
+1. The header has two rows: the title, then **Project** with the select, the
+   research question on **one line** ending in an ellipsis, and
+   **Project details**. The question's full text has to be in its tooltip.
+2. Press **Project details**. The watch keywords and arXiv categories appear --
+   *all* of them, not the first eight -- with **New project** beside them.
+   Press it again and they fold away. Switch project with the select: the
+   disclosure closes by itself, rather than showing the previous project's
+   keywords under the new project's name.
+3. The rail holds only flows now, under four headings: **Set up**, **Find
+   papers**, **Read and think**, **Produce**, with **All papers** below a rule
+   at the bottom with its count. All nine flows have to be there -- a flow
+   missing from a group would be unreachable.
+4. Open **All papers**. The heading says **All papers in `<project>`**, not
+   just "All papers".
+5. Type a word from a paper's title into the search box. The list narrows as
+   you type, and the count reads `12 of 125 papers, 9 kept`. Type a second word
+   that is not in that paper: the list gets **smaller**, never bigger.
+6. Search for an author with Vietnamese tone marks, typed without them
+   (`nguyen` for *Nguyễn*). It has to match. The reverse has to match too.
+7. Search for a phrase from a **why it was kept** line, not the title. That is
+   the field most often remembered, and it is searched.
+8. Press **Kept**, then search. The two narrow together. **Clear** empties the
+   box and the full list comes back.
+9. Search for something no paper has: the empty state says nothing matches that
+   query. Then switch to a project with no scored papers: it says the project
+   has nothing scored. Two different sentences for two different answers.
+
 #### The shell gate
 
 A research flow can run shell commands as of phase 5, for `experiment-runner`
