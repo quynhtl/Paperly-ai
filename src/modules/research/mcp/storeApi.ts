@@ -224,7 +224,46 @@ export interface ResearchToolDependencies {
     title: string;
     detail: string;
     payload: Record<string, unknown>;
+    /**
+     * Set by `approve_tool` for one shell command, so the service can tell it
+     * apart from the `run_experiment` card that approves a *plan*. Only the
+     * latter opens the flow's run directory; without this flag the first
+     * command would approve itself.
+     */
+    gatesCommand?: boolean;
   }): Promise<{ answer: ApprovalRequest["status"] | "no_turn"; payload?: Record<string, unknown> }>;
   /** The project a flow is running for, when the header did not carry it. */
   currentProjectId(): string | null;
+  /**
+   * Paperly's own answer about one shell command, before the user is asked
+   * (phase 5). Absent in a build with no shell, in which case `approve_tool`
+   * declines every command.
+   *
+   * The decision lives here rather than in the tools file for two reasons: the
+   * policy needs the flow's run directory, which only the service knows, and
+   * the tools file stays free of runtime imports so its test can load it under
+   * Node. shellPolicy.ts holds the rules.
+   */
+  shell?: {
+    reviewCommand(
+      turnId: string,
+      command: string,
+    ): {
+      verdict: "ask" | "refuse";
+      /** Why Paperly refuses, for the model and the card. */
+      reason: string;
+      /** Where the command would run; null when no plan has been approved yet. */
+      runDirectory: string | null;
+    };
+    /**
+     * Writes one file into the flow's run directory. Needs no approval: the
+     * run directory only exists once a plan was allowed, and a file there does
+     * nothing until a command runs it -- and that command is a card.
+     */
+    writeRunFile(
+      turnId: string,
+      name: string,
+      contents: string,
+    ): Promise<{ path: string } | { error: string }>;
+  };
 }

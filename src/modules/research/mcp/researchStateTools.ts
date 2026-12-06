@@ -31,6 +31,13 @@ import type {
 const RESULT_LIMIT = 4000;
 
 /**
+ * One experiment plan, read before running it, is the exception to
+ * RESULT_LIMIT: it is a contract, not a summary. Shortening it does not cost
+ * the model a detail, it costs the run its design.
+ */
+const PLAN_LIMIT = 12000;
+
+/**
  * The lists in types.ts, repeated rather than imported: importing them would
  * give this file a runtime, which is what keeps it testable under Node. The
  * annotations are the guard -- dropping a kind or a status upstream fails the
@@ -79,6 +86,20 @@ function requiredText(args: Record<string, unknown>, name: string): string {
     fail(`"${name}" is required and must be a non-empty string.`);
   }
   return value;
+}
+
+/**
+ * A string kept exactly as it came. Every other accessor trims, which is right
+ * for a title or an id and wrong for a file: a script's leading indentation and
+ * its final newline are part of it, and trimming them writes a different file
+ * from the one the model sent.
+ */
+function requiredBody(args: Record<string, unknown>, name: string): string {
+  const value = args[name];
+  if (typeof value !== "string" || !value.trim()) {
+    fail(`"${name}" is required and must be a non-empty string.`);
+  }
+  return value as string;
 }
 
 function optionalText(args: Record<string, unknown>, name: string): string | undefined {
@@ -779,8 +800,16 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     title: "Read experiments",
     description:
       "Every experiment planned or run for this project, with its configuration, seed, measurements and status. Read it " +
-      "before planning another: a configuration already tried does not need trying again.",
-    inputSchema: { type: "object", properties: { project_id: PROJECT_ID }, additionalProperties: false },
+      "before planning another: a configuration already tried does not need trying again. Give experiment_id to read one " +
+      "of them in full -- the list is shortened to stay readable, and a plan you are about to run has to arrive whole.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: PROJECT_ID,
+        experiment_id: { type: "string", description: "One experiment, returned in full rather than shortened." },
+      },
+      additionalProperties: false,
+    },
     annotations: READ_ONLY,
   },
   {
@@ -840,11 +869,55 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
         detail: { type: "string", description: "What you want to do and why, in the user's language, as Markdown." },
         payload: {
           type: "object",
-          description: "The thing itself, as an object: the note, the paper, the scope, the plan. The user may edit it before allowing.",
+          description:
+            "The thing itself, as an object: the note, the paper, the scope, the plan. The user may edit it before allowing. " +
+            "For write_file give `name` (a plain file name with an extension) and `contents` (the whole text): Paperly writes " +
+            "that file itself once the user allows, and answers with `written_to`, the path to report. For run_experiment the " +
+            "answer carries `run_directory`, the only place the flow may run commands.",
         },
       },
       required: ["kind", "title", "detail"],
       additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "write_run_file",
+    title: "Write a file for the experiment",
+    description:
+      "Writes one file into the approved experiment's run directory -- a script, a config, a small input. This is the only " +
+      "way to create a file: the session has no file tools, and a shell command is one line, so a script cannot be written " +
+      "with a heredoc. It needs no approval, because a file in that directory does nothing until a command runs it, and " +
+      "every command is approved separately. Fails unless a run_experiment plan has already been allowed in this flow.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          description: "A plain file name with an extension, such as train.py. No directories; the run directory is flat.",
+        },
+        contents: { type: "string", description: "The whole file. It replaces any file of that name." },
+      },
+      required: ["name", "contents"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "approve_tool",
+    title: "Paperly's permission gate",
+    description:
+      "Paperly's own permission handler. Claude Code calls this before a tool call that needs permission; you never " +
+      "call it yourself, and calling it directly does nothing but return a refusal. It exists so that a shell command " +
+      "a research flow wants to run becomes a card the user reads before it runs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tool_name: { type: "string", description: "The tool the session wants to use." },
+        input: { type: "object", description: "That tool's arguments, as the session built them." },
+        tool_use_id: { type: "string", description: "The call this answer belongs to." },
+      },
+      required: ["tool_name"],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
@@ -976,6 +1049,116 @@ async function requestApproval(
       return { text: "This flow has ended, so nothing was done and nobody can be asked.", isError: true };
     default:
       return { text: `Paperly returned an answer it does not know: ${String(answer.answer)}.`, isError: true };
+  }
+}
+
+/* ----------------------------------------------------------- the shell gate */
+
+/**
+ * The answer shape Claude Code expects from a `--permission-prompt-tool`:
+ * one text block holding this object. Measured against 2.1.321 -- an `allow`
+ * must carry the input the tool should run with, because the handler is
+ * allowed to change it.
+ */
+function permissionAnswer(
+  decision: { behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string },
+): McpToolResult {
+  return { text: JSON.stringify(decision) };
+}
+
+function deny(message: string): McpToolResult {
+  return permissionAnswer({ behavior: "deny", message });
+}
+
+/**
+ * Whether one tool call may proceed. Claude Code asks this before every call
+ * that is not in `--allowedTools`, which is how a shell command reaches the
+ * user (researchFlags.ts, PERMISSION_PROMPT_TOOL).
+ *
+ * The order of the checks is the design:
+ *
+ *  1. Only `Bash` is gated here. Anything else arriving means the command line
+ *    and this file disagree about what the session has, and the safe reading of
+ *    a disagreement is no.
+ *  2. No shell at all unless the service says this turn has a run directory,
+ *    which it only does after a `run_experiment` card for a real plan came back
+ *    `allowed`. Before that there is nothing for the user to weigh, so they are
+ *    not asked.
+ *  3. shellPolicy.ts refuses the obvious without asking.
+ *  4. Then, and only then, the user reads the command and decides.
+ */
+async function approveTool(
+  args: Record<string, unknown>,
+  context: ResearchToolContext,
+  deps: ResearchToolDependencies,
+): Promise<McpToolResult> {
+  const toolName = typeof args.tool_name === "string" ? args.tool_name.trim() : "";
+  if (toolName !== "Bash") {
+    return deny(
+      `Paperly's gate does not cover ${toolName || "that tool"}, so it cannot be allowed. ` +
+        "Only a shell command for an approved experiment is gated here.",
+    );
+  }
+  if (!deps.shell) {
+    return deny("This Paperly build runs no shell commands.");
+  }
+  const input = args.input === undefined || args.input === null ? {} : asRecord(args.input, "input");
+  const command = typeof input.command === "string" ? input.command : "";
+  const turnId = context.turnId ?? "";
+  if (!turnId) {
+    return deny("There is no flow to run this in.");
+  }
+
+  const review = deps.shell.reviewCommand(turnId, command);
+  if (!review.runDirectory) {
+    return deny(
+      "No experiment has been approved in this flow, so there is nowhere to run anything. Put the plan " +
+        "through request_approval with kind run_experiment first; the answer names the run directory.",
+    );
+  }
+  if (review.verdict === "refuse") {
+    return deny(review.reason);
+  }
+
+  // Deliberately not `projectOf`, which throws: a thrown error leaves this
+  // function as `{isError: true}` with a sentence in it, and a sentence is not
+  // a permission decision. The CLI would have to guess, and a gate nobody can
+  // parse is the one kind of gate that must not exist.
+  const projectId = context.projectId ?? deps.currentProjectId() ?? "";
+  if (!projectId) {
+    return deny("Paperly does not know which project this flow is for, so it cannot run anything.");
+  }
+  const answer = await deps.requestApproval({
+    turnId,
+    projectId,
+    kind: "run_experiment",
+    title: "Run a command",
+    detail:
+      `Paperly would run this in \`${review.runDirectory}\`:\n\n` +
+      "```sh\n" +
+      `${command}\n` +
+      "```\n\n" +
+      "It runs on this machine, as you. Read it before allowing: an approved experiment may run many " +
+      "commands, and each one is asked separately.",
+    payload: { command, runDirectory: review.runDirectory, toolUseId: args.tool_use_id ?? null },
+    gatesCommand: true,
+  });
+  if (answer.answer === "allowed") {
+    // The card may hand back an edited command: the user correcting a path is
+    // the cheapest fix there is, and `updatedInput` is how the CLI takes it.
+    const edited = answer.payload && typeof answer.payload.command === "string" ? answer.payload.command : command;
+    return permissionAnswer({ behavior: "allow", updatedInput: { ...input, command: edited } });
+  }
+  switch (answer.answer) {
+    case "denied":
+      return deny("The user declined this command. Do not run it, reword it, or try another route to the same effect.");
+    case "expired":
+      return deny("Nobody answered, so the command was not run. Report it as not run.");
+    case "queued":
+    case "no_turn":
+      return deny("Nobody is watching this flow, so no command runs in it. Report the commands instead of running them.");
+    default:
+      return deny(`Paperly returned an answer it does not know: ${String(answer.answer)}.`);
   }
 }
 
@@ -1436,6 +1619,28 @@ async function run(
 
     case "get_experiments": {
       const experiments = await store.getExperiments(project());
+      const wanted = optionalText(args, "experiment_id");
+      if (wanted) {
+        // One experiment, whole. The list below shortens `config` and `metric`
+        // to keep a long project readable, but the agent that is about to run
+        // an experiment needs the plan exactly as it was written: a truncated
+        // config is a run that measures something else, or -- measured -- a
+        // runner that stops and says the plan is cut off.
+        const found = experiments.find((entry) => entry.id === wanted);
+        if (!found) {
+          return {
+            text: `There is no experiment ${wanted} in this project. get_experiments with no id lists the ones there are.`,
+            isError: true,
+          };
+        }
+        return {
+          text:
+            `${found.id} [${found.status}] idea ${found.ideaId}, seed ${found.seed}\n` +
+            `config: ${brief(found.config, PLAN_LIMIT)}\n` +
+            `metric: ${brief(found.metric, PLAN_LIMIT)}` +
+            `${found.tracePath ? `\ntrace: ${found.tracePath}` : ""}`,
+        };
+      }
       return listResult(
         `${experiments.length} experiment(s):`,
         experiments.map(
@@ -1475,6 +1680,24 @@ async function run(
 
     case "request_approval":
       return requestApproval(args, context, deps);
+
+    case "write_run_file": {
+      if (!deps.shell) {
+        return { text: "This Paperly build runs no experiments, so there is nowhere to write a file.", isError: true };
+      }
+      const written = await deps.shell.writeRunFile(
+        context.turnId ?? "",
+        requiredText(args, "name"),
+        requiredBody(args, "contents"),
+      );
+      if ("error" in written) {
+        return { text: written.error, isError: true };
+      }
+      return { text: `Written: ${written.path}. Run it with \`cd <run directory> && …\`.` };
+    }
+
+    case "approve_tool":
+      return approveTool(args, context, deps);
 
     default:
       return {

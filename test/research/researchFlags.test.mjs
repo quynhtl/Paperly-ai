@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   MCP_TIMEOUT_MS,
   RESEARCH_ALLOWED_TOOLS,
+  PERMISSION_PROMPT_TOOL,
   RESEARCH_BUILTINS,
   SCHOLAR_SERVER,
   STATE_SERVER,
@@ -33,17 +34,41 @@ function flag(args, name) {
   return at < 0 ? undefined : args[at + 1];
 }
 
-test("no shell and no file tools, for the coordinator or anything under it", () => {
+test("a shell, but no file tools, for the coordinator or anything under it", () => {
   const args = researchArguments(input, "/tmp/config.json");
-  assert.equal(flag(args, "--tools"), "WebSearch Task TodoWrite");
+  assert.equal(flag(args, "--tools"), "WebSearch Task TodoWrite Bash");
   // Exact names: "Write" is a substring of "TodoWrite", and a substring test
   // here would pass for the wrong reason.
   const builtins = RESEARCH_BUILTINS.split(" ");
   const allowed = RESEARCH_ALLOWED_TOOLS.split(",");
-  for (const forbidden of ["Bash", "BashOutput", "Edit", "Write", "Read", "NotebookEdit", "KillShell", "Glob", "Grep"]) {
+  for (const forbidden of ["BashOutput", "Edit", "Write", "Read", "NotebookEdit", "KillShell", "Glob", "Grep"]) {
     assert.equal(builtins.includes(forbidden), false, forbidden);
     assert.equal(allowed.includes(forbidden), false, forbidden);
   }
+});
+
+test("Bash is given to the session and withheld from --allowedTools", () => {
+  // The whole of phase 5's safety rests on this asymmetry: in --tools so the
+  // runner has a shell, out of --allowedTools so the CLI has to ask before
+  // every single command. Putting Bash in both lists would turn the surface
+  // into an unattended shell, and nothing else in the code would complain.
+  const args = researchArguments(input, "/tmp/c.json");
+  assert.ok(flag(args, "--tools").split(" ").includes("Bash"));
+  assert.equal(flag(args, "--allowedTools").split(",").includes("Bash"), false);
+  assert.equal(RESEARCH_ALLOWED_TOOLS.includes("Bash"), false);
+});
+
+test("the gate is wired to Paperly, not to the CLI's own judgement", () => {
+  // Measured on 2.1.321: with no --permission-prompt-tool the CLI answers for
+  // itself -- it auto-accepts what it reads as safe and auto-denies the rest,
+  // so an experiment never runs and the user is never asked.
+  const args = researchArguments(input, "/tmp/c.json");
+  assert.equal(flag(args, "--permission-prompt-tool"), PERMISSION_PROMPT_TOOL);
+  assert.equal(flag(args, "--permission-prompts"), "host");
+  // The gate is reached through the research-state server, so it has to be
+  // covered by --allowedTools or asking would itself need permission.
+  assert.ok(PERMISSION_PROMPT_TOOL.startsWith("mcp__research_state__"));
+  assert.ok(RESEARCH_ALLOWED_TOOLS.split(",").includes("mcp__research_state__*"));
 });
 
 test("the allowed tools are Paperly's three servers and nothing else", () => {

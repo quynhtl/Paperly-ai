@@ -56,10 +56,14 @@ test("the research session's own tools are allowed, and nothing else", () => {
     "mcp__paperly__read_pages",
     "mcp__research_state__put_keynote",
     "mcp__scholar_search__arxiv_query",
+    // Phase 5: the session really is given a shell, so seeing it on the init
+    // line is not a disagreement. What decides whether a command runs is the
+    // gate (researchFlags.ts, PERMISSION_PROMPT_TOOL), not this check.
+    "Bash",
   ]) {
     assert.equal(isResearchToolAllowed(name), true, name);
   }
-  for (const name of ["Bash", "Edit", "Write", "mcp__other__thing", "NotebookEdit", ""]) {
+  for (const name of ["Edit", "Write", "Read", "mcp__other__thing", "NotebookEdit", ""]) {
     assert.equal(isResearchToolAllowed(name), false, name);
   }
 });
@@ -215,12 +219,12 @@ test("a tool the flow was not given stops it", () => {
       type: "system",
       subtype: "init",
       session_id: "s3",
-      tools: ["Task", "WebSearch", "Bash"],
+      tools: ["Task", "WebSearch", "Edit"],
       mcp_servers: [],
     },
   ]);
   assert.equal(aborted, true);
-  assert.match(ofType(events, "error")[0].message, /Bash/);
+  assert.match(ofType(events, "error")[0].message, /Edit/);
 });
 
 test("task lines with nothing to identify them are ignored", () => {

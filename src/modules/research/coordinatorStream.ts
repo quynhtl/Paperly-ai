@@ -37,8 +37,12 @@ export const RESEARCH_TOOL_PREFIXES = [
  * Built-in tools the research session is allowed. `Task` is what the flags
  * call the subagent tool and `Agent` is what the stream calls it; both have to
  * pass or the init check stops a turn that is in fact exactly as configured.
+ *
+ * `Bash` joined the list in phase 5. Seeing it on the init line is expected;
+ * what decides whether a command runs is the gate (researchFlags.ts,
+ * PERMISSION_PROMPT_TOOL), not this check.
  */
-export const RESEARCH_BUILTIN_TOOLS = ["WebSearch", "Task", "Agent", "TodoWrite"];
+export const RESEARCH_BUILTIN_TOOLS = ["WebSearch", "Task", "Agent", "TodoWrite", "Bash"];
 
 /**
  * MCP servers the research runner hands over, by the name in --mcp-config.

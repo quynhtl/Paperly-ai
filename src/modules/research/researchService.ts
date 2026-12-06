@@ -17,7 +17,9 @@ import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
 import { flowCommand } from "./researchFlags";
 import { startFlow } from "./researchRunner";
 import type { RunningFlow } from "./researchRunner";
+import { RUNS_FOLDER, reviewShellCommand, runFolderName, safeRunFileName } from "./shellPolicy";
 import { materializeWorkspace } from "./workspace";
+import { approvedFilePlan } from "./workspacePaths";
 import {
   registerResearchEndpoints,
   researchEndpointURLs,
@@ -166,6 +168,14 @@ interface ActiveFlow {
   totals: RunTotals;
   /** The CLI session for this project, so the next flow can resume it. */
   sessionId?: string;
+  /** The materialized workspace, which is also the CLI's working directory. */
+  workspace?: string;
+  /**
+   * Where this flow may run commands, once a `run_experiment` card for a plan
+   * has been allowed. Absent means no shell: `approve_tool` declines every
+   * command, and nobody is asked (shellPolicy.ts).
+   */
+  runDirectory?: string;
 }
 
 let active: ActiveFlow | null = null;
@@ -330,13 +340,14 @@ function approvalCard(request: {
  * The gate, from the MCP tool's side. Resolves only once the user has answered
  * in the window -- or after APPROVAL_TIMEOUT_MS, which counts as no answer.
  */
-function requestApproval(request: {
+async function requestApproval(request: {
   turnId: string;
   projectId: string;
   kind: ApprovalKind;
   title: string;
   detail: string;
   payload: Record<string, unknown>;
+  gatesCommand?: boolean;
 }): Promise<{ answer: ApprovalRequest["status"] | "no_turn"; payload?: Record<string, unknown> }> {
   const flow = active;
   if (!flow || flow.run.id !== request.turnId || flow.stopRequested) {
@@ -355,7 +366,10 @@ function requestApproval(request: {
   const card = approvalCard(request);
   flow.run.approvals = [...flow.run.approvals, card];
   notify(true);
-  return new Promise((resolve) => {
+  const result = await new Promise<{
+    answer: ApprovalRequest["status"] | "no_turn";
+    payload?: Record<string, unknown>;
+  }>((resolve) => {
     const settle = (answer: ApprovalRequest["status"] | "no_turn") => {
       cancel();
       flow.approvals.delete(card.id);
@@ -366,6 +380,156 @@ function requestApproval(request: {
     const cancel = later(() => settle("expired"), APPROVAL_TIMEOUT_MS);
     flow.approvals.set(card.id, settle);
   });
+
+  // Allowing a *plan* is what gives the flow a shell. One click, once per
+  // flow: every command after it is still asked about one at a time
+  // (researchStateTools.ts, approveTool), and the directory goes back to the
+  // Coordinator in the answer so it can tell the runner where to work.
+  if (result.answer === "allowed" && request.kind === "run_experiment" && !request.gatesCommand) {
+    const directory = await openRunDirectory(flow);
+    if (!directory) {
+      return {
+        answer: result.answer,
+        payload: {
+          ...request.payload,
+          ...(result.payload ?? {}),
+          run_directory_error:
+            "Paperly could not open a run directory, so nothing can be run in this flow. Report the commands instead.",
+        },
+      };
+    }
+    return {
+      answer: result.answer,
+      payload: { ...request.payload, ...(result.payload ?? {}), run_directory: directory },
+    };
+  }
+  // A file is the one approved action Paperly carries out itself. No agent in
+  // this tree has a file tool, and the shell cannot leave the run directory,
+  // so `write_file` would be a card with no effect unless the service writes
+  // it -- and doing it here means the bytes that land are the bytes the user
+  // read on the card.
+  if (result.answer === "allowed" && request.kind === "write_file") {
+    const written = await writeApprovedFile(flow, { ...request.payload, ...(result.payload ?? {}) });
+    return {
+      answer: result.answer,
+      payload: { ...request.payload, ...(result.payload ?? {}), ...written },
+    };
+  }
+  return result;
+}
+
+/**
+ * Writes one approved file into the project's output folder, and answers with
+ * either where it went or why it did not. The Coordinator reports that path to
+ * the user, so it has to be the real one.
+ */
+async function writeApprovedFile(
+  flow: ActiveFlow,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (!flow.workspace) {
+    return { write_file_error: "This flow has no workspace, so nothing was written." };
+  }
+  const plan = approvedFilePlan(payload);
+  if ("error" in plan) {
+    return { write_file_error: plan.error };
+  }
+  const path = PathUtils.join(flow.workspace, ...plan.parts);
+  const directory = PathUtils.parent(path) ?? flow.workspace;
+  try {
+    await IOUtils.makeDirectory(directory, { createAncestors: true, ignoreExisting: true });
+    await IOUtils.writeUTF8(path, plan.contents, { tmpPath: `${path}.tmp` });
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return { write_file_error: `Paperly could not write the file: ${errorMessage(error)}` };
+  }
+  flow.run.notices = [...flow.run.notices, `Saved ${plan.parts.join("/")} in ${flow.workspace}`];
+  notify(true);
+  return { written_to: path };
+}
+
+/**
+ * Makes this flow's run directory and remembers it, which is what turns the
+ * shell on for the rest of the flow. One directory per flow, inside the
+ * project's own workspace, so the CLI's confinement to its working directory
+ * covers it too.
+ */
+async function openRunDirectory(flow: ActiveFlow): Promise<string | null> {
+  if (flow.runDirectory) {
+    return flow.runDirectory;
+  }
+  const folder = runFolderName(flow.run.id);
+  if (!flow.workspace || !folder) {
+    return null;
+  }
+  const directory = PathUtils.join(flow.workspace, RUNS_FOLDER, folder);
+  try {
+    await IOUtils.makeDirectory(directory, { createAncestors: true, ignoreExisting: true });
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return null;
+  }
+  flow.runDirectory = directory;
+  flow.run.notices = [
+    ...flow.run.notices,
+    `An experiment was approved. Commands run in ${directory}, and each one is asked about separately.`,
+  ];
+  notify(true);
+  return directory;
+}
+
+/**
+ * Paperly's answer about one command, for `approve_tool`. The flow has to be
+ * the one asking, and it has to have a run directory already -- the plan's own
+ * approval is what creates that.
+ */
+function reviewFlowCommand(
+  turnId: string,
+  command: string,
+): { verdict: "ask" | "refuse"; reason: string; runDirectory: string | null } {
+  const flow = active;
+  if (!flow || flow.run.id !== turnId || flow.stopRequested || !flow.runDirectory) {
+    return { verdict: "refuse", reason: "This flow may not run commands.", runDirectory: null };
+  }
+  const review = reviewShellCommand({ command, runDirectory: flow.runDirectory });
+  return { ...review, runDirectory: flow.runDirectory };
+}
+
+/**
+ * Writes one file into the flow's run directory, for `write_run_file`. The
+ * shell cannot create a file -- no file tools, one line per command -- so this
+ * is how a script gets there, and it is why the shell itself never needs to be
+ * allowed to write.
+ */
+async function writeRunFile(
+  turnId: string,
+  name: string,
+  contents: string,
+): Promise<{ path: string } | { error: string }> {
+  const flow = active;
+  if (!flow || flow.run.id !== turnId || flow.stopRequested || !flow.runDirectory) {
+    return {
+      error:
+        "There is no run directory in this flow, so there is nowhere to write. Put the plan through " +
+        "request_approval with kind run_experiment first.",
+    };
+  }
+  const safe = safeRunFileName(name);
+  if (!safe) {
+    return {
+      error:
+        `Paperly cannot use "${name}" as a file name here. Give a plain name with an extension, such as ` +
+        "train.py -- no directories, and nothing starting with a dot.",
+    };
+  }
+  const path = PathUtils.join(flow.runDirectory, safe);
+  try {
+    await IOUtils.writeUTF8(path, contents, { tmpPath: `${path}.tmp` });
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return { error: `Paperly could not write ${safe}: ${errorMessage(error)}` };
+  }
+  return { path };
 }
 
 export function answerResearchApproval(
@@ -572,7 +736,12 @@ export async function runResearchFlow(flow: FlowId, argument = ""): Promise<void
   notify(true);
 
   try {
-    const workspace = await materializeWorkspace(projectId);
+    // `force`: the flow can now write inside its own workspace, so the
+    // Coordinator's instructions are laid down fresh at every start rather
+    // than trusted because a stamp matched. A command that edited CLAUDE.md or
+    // an agent file does not survive into the next flow.
+    const workspace = await materializeWorkspace(projectId, { force: true });
+    current.workspace = workspace.path;
     const resume = sessions.get(projectId);
     current.process = await startFlow({
       cliPath: status.path,
@@ -707,6 +876,9 @@ export function initResearch(): void {
         version,
         requestApproval,
         currentProjectId,
+        // Phase 5: the shell. `approve_tool` asks this before a command, and
+        // it answers "no" until a plan has been allowed in the same flow.
+        shell: { reviewCommand: reviewFlowCommand, writeRunFile },
       }),
     // The scholar tools take every id and keyword explicitly, so they need no
     // flow or project context: one set of dependencies serves every call, and

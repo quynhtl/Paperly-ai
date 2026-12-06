@@ -392,7 +392,7 @@ test("a long list is cut, and says so", async () => {
 /* ----------------------------------------------------- the tool list */
 
 test("every tool is described, shaped and dispatched", async () => {
-  assert.ok(RESEARCH_STATE_TOOLS.length >= 37);
+  assert.ok(RESEARCH_STATE_TOOLS.length >= 39);
   const names = new Set();
   for (const tool of RESEARCH_STATE_TOOLS) {
     assert.match(tool.name, /^[a-z][a-z_]*$/, `${tool.name} is not a tool name`);
@@ -401,7 +401,15 @@ test("every tool is described, shaped and dispatched", async () => {
     assert.ok(tool.description && tool.description.length > 60, `${tool.name} needs a description a model can use`);
     assert.equal(tool.inputSchema.type, "object", tool.name);
     assert.equal(typeof tool.inputSchema.properties, "object", tool.name);
-    assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} must refuse unknown arguments`);
+    if (tool.name === "approve_tool") {
+      // The one tool whose arguments a model does not write: Claude Code does,
+      // as the --permission-prompt-tool. Refusing an argument a newer CLI adds
+      // would turn every command into a denied one, so this schema is open on
+      // purpose and the handler reads only the fields it knows.
+      assert.equal(tool.inputSchema.additionalProperties, undefined, "approve_tool takes what the CLI sends");
+    } else {
+      assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} must refuse unknown arguments`);
+    }
     for (const required of tool.inputSchema.required || []) {
       assert.ok(tool.inputSchema.properties[required], `${tool.name} requires ${required} but does not declare it`);
     }
@@ -444,4 +452,231 @@ test("the host is what the MCP layer expects", async () => {
   const result = await host.call("get_gaps", {});
   assert.deepEqual(dependencies.store.calls, [["getGaps", "p1"]]);
   assert.equal(result.isError, undefined);
+});
+
+/* ------------------------------------------------- the shell gate (phase 5) */
+
+// `approve_tool` is what Claude Code calls before a Bash call, because Bash is
+// deliberately absent from --allowedTools. Its answer is a wire format the CLI
+// parses, so the tests check the bytes and not just the intent.
+
+const RUN_DIR = "/profile/paperly-research/p1/runs/turn-1";
+
+/** deps with a shell that allows everything, so the ordering is what is tested. */
+function shellDeps(options = {}) {
+  const dependencies = deps(options);
+  dependencies.reviewed = [];
+  dependencies.wrote = [];
+  dependencies.shell = options.shell || {
+    reviewCommand(turnId, command) {
+      dependencies.reviewed.push([turnId, command]);
+      return { verdict: "ask", reason: "", runDirectory: RUN_DIR };
+    },
+    async writeRunFile(turnId, name, contents) {
+      dependencies.wrote.push([turnId, name, contents]);
+      return options.writeFails ? { error: "no run directory" } : { path: `${RUN_DIR}/${name}` };
+    },
+  };
+  return dependencies;
+}
+
+const decisionOf = (result) => JSON.parse(result.text);
+
+test("the shell gate answers in the shape Claude Code parses", async () => {
+  const dependencies = shellDeps();
+  const result = await call(
+    "approve_tool",
+    { tool_name: "Bash", input: { command: "python3 -V", description: "version" }, tool_use_id: "toolu_1" },
+    inFlow,
+    dependencies,
+  );
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(decisionOf(result), {
+    behavior: "allow",
+    // The whole input comes back, not just the command: the CLI runs
+    // `updatedInput`, so dropping a field would drop it from the call.
+    updatedInput: { command: "python3 -V", description: "version" },
+  });
+  assert.deepEqual(dependencies.reviewed, [["turn-1", "python3 -V"]]);
+});
+
+test("the shell gate puts the command, and where it runs, on the card", async () => {
+  const dependencies = shellDeps();
+  await call("approve_tool", { tool_name: "Bash", input: { command: "python3 run.py" } }, inFlow, dependencies);
+  const [card] = dependencies.asked;
+  assert.equal(card.kind, "run_experiment");
+  assert.equal(card.gatesCommand, true, "a command card must not be mistaken for a plan card");
+  assert.ok(card.detail.includes("python3 run.py"), "the user has to read the command as it will run");
+  assert.ok(card.detail.includes(RUN_DIR), "and where it will run");
+  assert.equal(card.payload.command, "python3 run.py");
+});
+
+test("only Bash is gated here, and anything else is declined", async () => {
+  for (const name of ["Write", "Edit", "Read", "WebFetch", ""]) {
+    const result = await call("approve_tool", { tool_name: name, input: {} }, inFlow, shellDeps());
+    assert.equal(decisionOf(result).behavior, "deny", `${name || "(empty)"} must not be allowed`);
+  }
+});
+
+test("a build with no shell runs nothing", async () => {
+  const dependencies = deps();
+  const result = await call("approve_tool", { tool_name: "Bash", input: { command: "python3 -V" } }, inFlow, dependencies);
+  assert.equal(decisionOf(result).behavior, "deny");
+  assert.equal(dependencies.asked.length, 0, "and nobody is asked");
+});
+
+test("no command runs before a plan has been approved in this flow", async () => {
+  // This is the invariant that keeps the shell shut for seven of the eight
+  // flows: no run directory means no plan was allowed, so there is nothing for
+  // the user to weigh and they are not interrupted.
+  const dependencies = shellDeps({
+    shell: { reviewCommand: () => ({ verdict: "ask", reason: "", runDirectory: null }) },
+  });
+  const result = await call("approve_tool", { tool_name: "Bash", input: { command: "python3 -V" } }, inFlow, dependencies);
+  const decision = decisionOf(result);
+  assert.equal(decision.behavior, "deny");
+  assert.match(decision.message, /run_experiment/, "the refusal has to say what to do first");
+  assert.equal(dependencies.asked.length, 0, "and nobody is asked");
+});
+
+test("what Paperly refuses never reaches the user", async () => {
+  const dependencies = shellDeps({
+    shell: {
+      reviewCommand: () => ({ verdict: "refuse", reason: "Paperly will not run `curl`: no network.", runDirectory: RUN_DIR }),
+    },
+  });
+  const result = await call("approve_tool", { tool_name: "Bash", input: { command: "curl x" } }, inFlow, dependencies);
+  assert.equal(decisionOf(result).message, "Paperly will not run `curl`: no network.");
+  assert.equal(dependencies.asked.length, 0);
+});
+
+test("a flow with no turn runs nothing", async () => {
+  const dependencies = shellDeps();
+  const result = await call(
+    "approve_tool",
+    { tool_name: "Bash", input: { command: "python3 -V" } },
+    { turnId: null, projectId: "p1" },
+    dependencies,
+  );
+  assert.equal(decisionOf(result).behavior, "deny");
+  assert.equal(dependencies.asked.length, 0);
+});
+
+test("every answer the user can give becomes a decision the CLI understands", async () => {
+  const cases = [
+    ["allowed", "allow"],
+    ["denied", "deny"],
+    ["expired", "deny"],
+    ["queued", "deny"],
+    ["no_turn", "deny"],
+  ];
+  for (const [answer, behavior] of cases) {
+    const result = await call(
+      "approve_tool",
+      { tool_name: "Bash", input: { command: "python3 -V" } },
+      inFlow,
+      shellDeps({ answer: { answer } }),
+    );
+    assert.equal(decisionOf(result).behavior, behavior, `${answer} should be ${behavior}`);
+  }
+});
+
+test("a command the user edited on the card is the command that runs", async () => {
+  const dependencies = shellDeps({
+    answer: { answer: "allowed", payload: { command: "python3 run.py --seed 11" } },
+  });
+  const result = await call(
+    "approve_tool",
+    { tool_name: "Bash", input: { command: "python3 run.py --seed 7", description: "run" } },
+    inFlow,
+    dependencies,
+  );
+  assert.deepEqual(decisionOf(result).updatedInput, {
+    command: "python3 run.py --seed 11",
+    description: "run",
+  });
+});
+
+test("the gate always answers in the decision format, even when it cannot", async () => {
+  // A thrown error would leave approve_tool as `{isError: true}` carrying a
+  // sentence, and a sentence is not a decision the CLI can parse. Every exit
+  // from this tool has to be parseable, including the ones that go wrong.
+  const dependencies = shellDeps();
+  const result = await call(
+    "approve_tool",
+    { tool_name: "Bash", input: { command: "python3 -V" } },
+    { turnId: "turn-1", projectId: null },
+    dependencies,
+  );
+  assert.equal(decisionOf(result).behavior, "deny");
+  assert.equal(dependencies.asked.length, 0);
+});
+
+test("the gate is a tool the CLI can find, and it is described as not for the model", () => {
+  const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === "approve_tool");
+  assert.ok(tool, "the --permission-prompt-tool has to exist, or every command is denied");
+  assert.match(tool.description, /never call it yourself|you never call it/i);
+});
+
+test("one experiment plan is read whole, because it is what gets run", async () => {
+  // Measured: with only the shortened list, experiment-runner stopped and
+  // reported "the plan is cut off" -- correctly, and the stage was wasted.
+  const config = { note: "c".repeat(5000), dataset: "synthetic", split: "held-out" };
+  const metric = { note: "m".repeat(2000), primary: "precision at equal recall" };
+  const store = fakeStore({
+    getExperiments: () =>
+      Promise.resolve([
+        { id: "exp_1", projectId: "p1", ideaId: "idea_1", config, seed: 7, metric, tracePath: "", status: "planned" },
+        { id: "exp_2", projectId: "p1", ideaId: "idea_2", config: {}, seed: 1, metric: {}, tracePath: "", status: "done" },
+      ]),
+  });
+  const whole = await call("get_experiments", { experiment_id: "exp_1" }, inFlow, deps({ store }));
+  assert.equal(whole.isError, undefined);
+  assert.ok(whole.text.includes("c".repeat(4000)), "the config has to arrive, not a summary of it");
+  assert.ok(whole.text.includes("primary"), "and so does the metric");
+  assert.ok(!whole.text.includes("exp_2"), "one experiment means one");
+
+  const listed = await call("get_experiments", {}, inFlow, deps({ store }));
+  assert.ok(listed.text.includes("exp_2"), "the list still lists them all");
+  assert.ok(listed.text.length <= 4000, "and the list is still short enough to read");
+
+  const missing = await call("get_experiments", { experiment_id: "exp_9" }, inFlow, deps({ store }));
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /exp_9/);
+});
+
+test("a script reaches the run directory without a gate, because it cannot act", async () => {
+  // The split phase 5 rests on: Paperly writes files, the shell only runs them.
+  // Writing needs no card -- a file in an empty throwaway directory does
+  // nothing until a command runs it, and that command is a card.
+  const dependencies = shellDeps();
+  const result = await call(
+    "write_run_file",
+    { name: "train.py", contents: "print(1)\n" },
+    inFlow,
+    dependencies,
+  );
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /train\.py/);
+  assert.deepEqual(dependencies.wrote, [["turn-1", "train.py", "print(1)\n"]]);
+  assert.equal(dependencies.asked.length, 0, "writing a script is not a gate");
+});
+
+test("a file's contents are written exactly, not trimmed", async () => {
+  // Every other string argument is trimmed, which is right for a title and
+  // wrong for a file: indentation and the final newline are part of a script.
+  const dependencies = shellDeps();
+  const body = "  import sys\n\nprint(sys.version)\n";
+  await call("write_run_file", { name: "a.py", contents: body }, inFlow, dependencies);
+  assert.equal(dependencies.wrote[0][2], body);
+});
+
+test("write_run_file fails as text when there is nowhere to write", async () => {
+  const dependencies = shellDeps({ writeFails: true });
+  const result = await call("write_run_file", { name: "a.py", contents: "x" }, inFlow, dependencies);
+  assert.equal(result.isError, true);
+  assert.match(result.text, /no run directory/);
+
+  const noShell = await call("write_run_file", { name: "a.py", contents: "x" }, inFlow, deps());
+  assert.equal(noShell.isError, true);
 });

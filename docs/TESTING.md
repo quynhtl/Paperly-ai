@@ -651,7 +651,7 @@ else alone, and that its two MCP endpoints answer only with the right token.
      -H "Content-Type: application/json" \
      --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 
-   # With it: 37 tools from research_state, 7 from scholar_search. The token is
+   # With it: 39 tools from research_state, 7 from scholar_search. The token is
    # extensions.zotero.zotero-webai.agent.research.token in the profile's prefs.
    curl -s -X POST http://127.0.0.1:23119/paperly/research-state \
      -H "Content-Type: application/json" -H "X-Paperly-Token: $TOKEN" \
@@ -660,6 +660,31 @@ else alone, and that its two MCP endpoints answer only with the right token.
 
 5. Quit the app. No `claude` process is left behind, and
    `<profile>/paperly-research/state.sqlite` is the only file the studio wrote.
+
+#### The shell gate
+
+A research flow can run shell commands as of phase 5, for `experiment-runner`
+only. This checks the gate rather than the experiment: it costs a flow, so use
+the out-of-app harness for the rest.
+
+6. The boundary is on the command line. With a flow running, the arguments must
+   show `Bash` in `--tools`, **not** in `--allowedTools`, and
+   `--permission-prompt-tool mcp__research_state__approve_tool`. If Bash ever
+   appears in `--allowedTools`, stop: that is an unattended shell, and no test
+   below would notice.
+7. Run `/experiment` on a project with a `chosen` idea. The first card is the
+   plan's cost (`run_experiment`). **Decline it.** Nothing runs, and the report
+   says so.
+8. Run it again and allow the plan. A notice names the run directory
+   (`<profile>/paperly-research/<project>/runs/<turn>/`). Then a card appears
+   **per command**, each showing the command verbatim. Decline one: the runner
+   reports it as declined and does not reword it.
+9. The run directory holds the script and its output; nothing was written
+   outside it, and `<project>/CLAUDE.md` and `.claude/` are byte-identical to
+   the shipped templates (they are rewritten at every flow start on purpose).
+10. `/draft` with a `write_file` gate allowed writes exactly one file to
+    `<project>/out/`, with the name on the card, and the report quotes the path
+    the gate answered with.
 
 A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in

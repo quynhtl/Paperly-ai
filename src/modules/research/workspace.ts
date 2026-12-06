@@ -89,14 +89,23 @@ export interface MaterializedWorkspace {
 /**
  * Makes sure the project's workspace is on the disk and current, and answers
  * where it is. Cheap on every run but the first: one small file read.
+ *
+ * `force` writes every template again even when the stamp matches. The service
+ * uses it at the start of each flow, because phase 5 lets a flow run commands
+ * inside this folder: a command that rewrote CLAUDE.md or an agent file would
+ * otherwise steer every later flow, and the stamp would say the copy was fine.
+ * It is two dozen small writes against a flow that costs dollars.
  */
-export async function materializeWorkspace(projectId: string): Promise<MaterializedWorkspace> {
+export async function materializeWorkspace(
+  projectId: string,
+  options: { force?: boolean } = {},
+): Promise<MaterializedWorkspace> {
   if (!isSafeProjectId(projectId)) {
     throw new Error(`Paperly Research Studio: ${projectId} is not a usable project id.`);
   }
   const root = researchDirectory(projectId);
   const version = await templateVersion();
-  if ((await stampOf(root)) === version) {
+  if (!options.force && (await stampOf(root)) === version) {
     return { path: root, version, written: 0 };
   }
 

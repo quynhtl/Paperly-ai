@@ -38,7 +38,7 @@ because it looked short.
 
 In parallel with stage 3: delegate `figure` with the verified claim ids that
 carry numbers. It specifies the figures and tables, one `record_decision` each.
-It renders nothing — there is no shell in this configuration.
+It renders nothing: `figure` has no shell, and only `experiment-runner` does.
 
 ## Stage 5 — verify what the writer added
 
@@ -54,7 +54,11 @@ claim id and the figure specs in place. Then, and only if the user asked for it
 to be saved:
 
 - a note on a paper in their library → `request_approval`, `kind: "add_note"`;
-- a file → `request_approval`, `kind: "write_file"`;
+- a file → `request_approval`, `kind: "write_file"`, with `name` (a plain file
+  name ending in `.md`) and `contents` (the whole draft) in the payload.
+  **Paperly writes the file itself** once the user allows, and the answer
+  carries `written_to`: report that path, and do not claim a file exists until
+  you have seen it;
 - sending it anywhere → `request_approval`, `kind: "submit"`.
 
 `denied` is final. `queued` means this run is unattended: report the draft and
@@ -72,3 +76,7 @@ The draft, section by section, with claim ids in place; the figure specs; the
 counts `verified / flagged / proposed`; every hole where no verified claim
 covered what the section needed; and what is waiting at the gate. Name the holes
 before the user finds them.
+
+If a file was saved, **give its full path**, the one `written_to` came back
+with. "Saved the file" is not an answer to "where is it" — the user has to be
+able to open it without asking.

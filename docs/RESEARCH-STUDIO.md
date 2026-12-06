@@ -161,6 +161,47 @@ What it verified, with exit code 0 each time:
   `record_decision` and that idea's status became `chosen`. 314339 in /
   4910 out / $1.23 -- the council is the expensive flow, as the plan said.
 
+Phase 5 added two more flows to the same harness, with the gate wired to the
+real `shellPolicy.ts` and the real `approve_tool`:
+
+- **`/experiment`** — the planner stored a plan, the cost card was allowed, the
+  run directory opened, `write_run_file` put a 6887-byte `quote_verify.py` in
+  it, and four commands ran, each through its own card. The script produced real
+  numbers with a confidence interval, and the Coordinator's report named the
+  weakness of its own design out loud: the effect appeared only on the subset
+  the synthetic data had been built to favour, and did nothing on the subset
+  that mattered. About 50k tokens over two subagent stages. **Four runs were
+  needed to get there**, and each failure was a real defect — they are in
+  "Four other things phase 5 needed" and "Paperly writes, the shell runs"
+  above, plus the fabricated id below.
+- **`/draft`** — four `writer`s in parallel, one `figure` alongside them, then
+  one `citation-verifier` over what the writers added: 18 claims, four
+  `draft_section` decisions, one `figure_spec`, and on re-check it **flagged
+  four of its own** rather than keeping them. No gate, correctly: nothing was
+  asked to be saved, so nothing left the state.
+- **`/draft` with "save it as related-work.md"** — one `write_file` card, which
+  Paperly carried out itself: 1918 bytes into `<workspace>/out/related-work.md`,
+  every sentence carrying a claim id. The flow also cut its own two linking
+  sentences because `citation-verifier` would not pass them, declined to specify
+  a figure from single values, and listed the real holes (no claim had a source
+  paper, six seeded quotes were truncated). The one prompt rule it did not
+  follow was reporting *where* the file went, so `draft.md` now asks for the
+  path in as many words.
+
+The worst thing the harness caught in phase 5 was not a crash:
+
+3. **The Coordinator named an experiment id that did not exist.** Its report
+   said the plan was stored as `exp_4jgxq` and "now logged as done", while the
+   ordered list of state calls held four `record_decision`s, one `set_last_run`,
+   and no `put_plan` or `log_experiment` at all. The data layer was never at
+   risk -- `logExperiment` throws for an unknown id, so the fabrication could
+   not have been written -- but the *report* was confidently wrong, and the
+   report is what the user reads. Three changes: `experiment-planner` now owns
+   `put_plan` and must report the id it returns, `/experiment` reads the
+   experiment back out of the state before it writes a word about it, and the
+   Coordinator's `CLAUDE.md` says every id it names has to have come back from a
+   tool call.
+
 ## Safety
 
 Same philosophy as Paperly Agent, with a real gate instead of silent refusal:
@@ -172,6 +213,10 @@ Same philosophy as Paperly Agent, with a real gate instead of silent refusal:
   experiment, writing a file, submitting — **blocks** on
   `mcp__research_state__request_approval` until the user clicks Allow in the
   window, exactly as `add_note` already does in the chat.
+- **The shell is tiered twice.** A `Bash` tool exists as of phase 5, for
+  `experiment-runner` alone. It blocks on a plan being approved first, and then
+  on every individual command. "Giving one agent a shell" below is the whole
+  argument, including what it does *not* hold.
 - **No `dontAsk`.** `--permission-mode default` plus the explicit gate, because
   this surface has write actions and subagents.
 - **The `init` check.** The turn stops if the session came up with a tool, or an
@@ -188,6 +233,157 @@ Same philosophy as Paperly Agent, with a real gate instead of silent refusal:
   served again. Semantic Scholar wants a key of the user's own
   (`agent.research.s2ApiKey`). Hugging Face Daily Papers is a secondary signal:
   a failure there is ignored rather than allowed to break a digest.
+
+## Giving one agent a shell (phase 5)
+
+Phase 5 lets `/experiment` actually run the experiment it used to only
+describe. That means a `Bash` tool, which is the largest widening this surface
+has had, so what follows is what was measured rather than what was assumed.
+
+### What the CLI does on its own, and why that was not enough
+
+Measured against `claude` 2.1.321, with `Bash` in `--tools` and deliberately
+absent from `--allowedTools`:
+
+1. **No host handshake, no questions.** Feeding stream-json on stdin does not
+   make Paperly a permission host. The CLI never emits a `control_request`; it
+   decides for itself.
+2. **It auto-accepts what it reads as safe.** `echo paperly-probe` ran with no
+   prompt at all: `permission_decision: {"decision":"accept","source":"config",
+   "reason_type":"subcommandResults"}`.
+3. **It auto-denies the rest.** `python3 -c "print(1)" > /tmp/out.txt` came
+   back `{"decision":"reject","source":"config"}` with
+   `subtype: "permission_denied"` on the stream.
+4. **It confines Bash to the working directories by itself.** The refusal in
+   (3) names the reason: "The path is outside the working directories for this
+   session". That is a real boundary Paperly gets for free, because the CLI's
+   working directory is the project's workspace.
+
+So the default is safe and useless: nothing an experiment needs would ever run,
+and the user would never be asked. It would look like a model refusing to work.
+
+### What the gate is
+
+`--permission-prompt-tool mcp__research_state__approve_tool`. The CLI then asks
+Paperly before any call not covered by `--allowedTools`, over the MCP server
+Paperly already runs inside Zotero:
+
+```
+tools/call approve_tool {tool_name: "Bash", input: {command, description}, tool_use_id}
+  -> one text block holding {"behavior":"allow","updatedInput":{…}}
+                         or {"behavior":"deny","message":"…"}
+```
+
+Measured, and the two findings that decided the design:
+
+- **It is consulted for a subagent's call too**, not only the Coordinator's. A
+  `Task` delegation to an agent with `tools: Bash` produced an `approve_tool`
+  call carrying that agent's command. One gate covers the whole tree.
+- **An agent file's `tools:` list really narrows.** An agent whose list omits
+  Bash answered `NO-BASH-TOOL` and listed what it did have. So `--tools` is the
+  ceiling and the agent file is the floor: only `experiment-runner` lists Bash,
+  and the other eleven agents are exactly where they were.
+
+### What holds it
+
+Four things, in the order they apply:
+
+1. **No shell until a plan is approved.** The flow gets a run directory only
+   when a `run_experiment` card for a real plan comes back `allowed`, and the
+   answer carries `run_directory`. Before that every command is denied *without
+   asking*: there is nothing for the user to weigh yet. `gatesCommand` on the
+   approval request is what keeps a per-command card from being mistaken for a
+   plan card and approving its own shell.
+2. **One card per command.** Bash is out of `--allowedTools` on purpose, so the
+   CLI asks every time. The card shows the command as it will run, and the run
+   directory. An approved plan does not approve its commands.
+3. **`shellPolicy.ts`.** A denylist that keeps the obvious off the user's
+   screen: anything outside the run directory, `..`, `~`, `$HOME`; `$(…)`,
+   backticks, `eval`, piping into a shell; the network; package managers; `git`;
+   containers; backgrounding; anything that changes the machine or kills a
+   process; the user's profile, library, credentials, and Paperly's own
+   `CLAUDE.md` and `.claude/`. Also every nested shell and re-dispatcher — `sh
+   -c`, `env`, `xargs`, `find -exec`, `make` — because `bash -c "curl …"` reads
+   as `bash` to a program check and would otherwise walk past the list above.
+   Two details that only came out of running it: the run directory is
+   subtracted from the command before the scan, because it lives inside
+   `paperly-research`, which is itself on the list; and one leading
+   `cd <run directory> &&` is allowed, because the CLI's working directory is
+   the workspace and without that the runner dropped the `cd` rather than the
+   chaining — writing its files next to the Coordinator's own instructions.
+4. **The CLI's own confinement**, finding (4) above.
+
+### What does not hold it, said plainly
+
+- **This is a denylist, and the click is the boundary.** A reviewed `python3
+  train.py` is still a program: it can read anything this user can read. No
+  pattern decides what a program does. `shellPolicy.test.mjs` ends with a block
+  that asserts exactly this, so nobody later reads an "ask" verdict as a claim
+  that a command is safe.
+- **The Coordinator keeps a shell.** `--tools` is the session's list and the
+  main agent cannot be narrowed by an agent file. Its `CLAUDE.md` forbids
+  running commands, and (1), (2) and (3) still apply to it — but there is no
+  mechanism that distinguishes its commands from the runner's. The gate is told
+  a `tool_use_id`, not an agent, and a backgrounded subagent's inner tool calls
+  do not reach the parent's stream, so attribution is not available to be
+  checked. This is a real limit, not an oversight.
+- **No network and no installs means some experiments cannot run.** That is the
+  trade: a missing library is a blocker the user is told about, not something a
+  flow fixes behind them.
+
+### Paperly writes, the shell runs
+
+The gap that only showed up on the third run: **the runner could not create a
+file.** It has no file tools, a command is one line, so a heredoc (`cat >
+quote_verify.py <<'EOF'`) is refused and a long `python3 -c "…"` is both
+unreadable on a card and capped. It reached for the heredoc, was refused
+correctly, and had nowhere left to go — an experiment that cannot be written
+cannot be run.
+
+The fix was not to loosen the shell. `mcp__research_state__write_run_file` takes
+a name and the whole file and Paperly writes it into the run directory, so the
+shape of every experiment is: **write the script with a tool, run it with one
+command.** Two things follow:
+
+- **Writing needs no approval.** A file in an empty throwaway directory does
+  nothing until a command runs it, and that command is a card. Same reasoning as
+  the research state, which is free to write because nothing in it reaches the
+  user.
+- **The shell never needs permission to write anything**, which is why the path
+  rules in `shellPolicy.ts` can stay as blunt as they are.
+
+`safeRunFileName` invents no extension, unlike `safeOutputName`: an extension
+decides how a file runs, and guessing `.md` for `train.py` would be worse than
+refusing. And `contents` is the one string argument the tools file does not trim
+(`requiredBody`) — a script's indentation and its final newline are part of it.
+
+### Four other things phase 5 needed
+
+- **One experiment plan is read whole.** `get_experiments` shortens `config` and
+  `metric` to 300 characters each so a long project stays readable, and the
+  runner stopped on the first real run to say the plan was cut off — correctly,
+  and the stage was wasted. It now takes `experiment_id` and returns that one
+  experiment under a 12 000-character limit: a plan is a contract, not a
+  summary, and shortening it does not cost a detail, it costs the run its
+  design.
+- **The planner is told what the machine can do.** On the first run it planned a
+  4.7 GB download, which the runner could only report as a blocker: the planner
+  knew nothing of the runner's refusals. `experiment-planner.md` now says no
+  network, no installs, nothing outside the run directory, and that **a
+  synthetic run that falsifies the mechanism today beats a real one that needs a
+  download.** The next run planned "synthetic, stdlib Python, <1 min".
+- **The workspace is laid down fresh at every flow start**
+  (`materializeWorkspace(projectId, { force: true })`). A flow can now write
+  inside its own workspace, so a command that edited `CLAUDE.md` or an agent
+  file would otherwise steer every later flow — and the version stamp would say
+  the copy was fine. Two dozen small writes against a flow that costs dollars.
+- **`write_file` is carried out by Paperly, not by an agent.** No agent in this
+  tree has a file tool, and the shell cannot leave the run directory, so the
+  gate's `write_file` kind would have had no effect. The service now writes
+  `payload.contents` to `<workspace>/out/<name>` after the click and answers
+  with `written_to`; `safeOutputName` rebuilds the name from known-good
+  characters rather than checking it against a list of attacks. The bytes that
+  land are the bytes on the card.
 
 ## Assumptions taken while building this
 
@@ -230,6 +426,22 @@ Decided without asking, as the task asked; each is cheap to change.
 8. **The workspace carries no `.mcp.json` and no `.claude/settings.json`.**
    Servers arrive through `--mcp-config` so the file holding the tokens can be
    0600 and short-lived, and hooks are never written at all.
+
+### What the in-app check could not cover this time
+
+The endpoint probe from phases 0–4 (401 without the token, the tool list with
+it) was **not repeated for phase 5**. The dev instance started correctly on its
+own profile and `~/Zotero-paperly-dev`, but another Paperly -- launched from
+this same staging build with no `-profile`, so on the default profile, and
+already running before any of this -- held `127.0.0.1:23119`, so the dev
+instance's endpoints were unreachable there and the probe answered "No endpoint
+found" from the wrong process. Nothing was written to it, and it was left
+running.
+
+So for phase 5, `approve_tool` and `write_run_file` are verified through the
+out-of-app harness against the real tool layer, and **not** yet verified as
+registered inside Zotero's own server. Redo step 4 of the checklist below with
+no other Paperly running; the number to expect is 39 tools.
 
 ## How to test it by hand
 
@@ -276,17 +488,24 @@ behind.
 
 ## TODO
 
-Phases 0–4 are built; 5 and 6 are not. What each still needs:
+Phases 0–5 are built; 6 is not. What is left:
 
-- **Phase 5, experiments and writing.** `experiment-planner`, `writer` and
-  `figure` are written and shipped, and `/experiment` and `/draft` are in the
-  flow list, but the flows have not been run end to end. The blocker is not
-  code: `experiment-runner` needs a shell, and a shell can only be granted on
-  the command line, in `RESEARCH_BUILTINS` — the tool list bounds the whole
-  subagent tree, so adding `Bash` there gives it to every agent in every flow.
-  **That is the user's decision, not one to take while they are not looking**,
-  and it is listed in the plugin's "Ask first" section. Until it is taken,
-  `/experiment` can plan and record but not run anything.
+- **The Coordinator's `CLAUDE.md` is not tracked by git, and must be.** `.gitignore`
+  carries a bare `CLAUDE.md` rule (ADR-0009, keeping AI-facing files out of the
+  public repo), and a bare rule matches at every depth — including
+  `addon/research-workspace/CLAUDE.md`, which is not a file for Claude working
+  on Paperly but a **shipped asset**: the Coordinator's instructions, copied out
+  of the .xpi into the user's workspace at run time. So this repository has
+  always built, tested and shipped Research Studio from a file that exists only
+  on this machine. **A fresh clone, and CI, build an .xpi whose Coordinator has
+  no instructions at all** — 25 templates instead of 26, and a flow with no
+  rules about gates, budgets or delegation.
+
+  The fix is one line, `!addon/research-workspace/CLAUDE.md`, and it needs the
+  user's decision because it loosens an ADR-0009 rule: the intent of that ADR is
+  files that instruct an AI *about this repository*, which this is not. Until it
+  is tracked, do not clone and build this branch elsewhere.
+
 - **Phase 6, the scheduler.** Nothing is built. `watch_profiles.last_daily` and
   `last_weekly` are already written by the flows, so a scheduler has the state
   it needs; what is missing is a timer in `researchService.ts`, a pref for the

@@ -11,15 +11,26 @@
  * Built-in tools the Coordinator and its subagents may use. `Task` is the
  * subagent tool; `TodoWrite` is how a long flow keeps its own place.
  *
- * Bash is absent, and so are the file tools. The parent's list is the boundary
- * for the whole tree: a subagent cannot reach a tool that is not here,
- * whatever its own agent file says (measured — docs/RESEARCH-STUDIO.md, "The
- * spike", finding 3). That is also why granting the experiment runner a shell
- * later is a decision about *this* line, not about one agent file.
+ * `Bash` is here as of phase 5, so `experiment-runner` can run the experiment
+ * it used to only describe. The file tools are still absent.
+ *
+ * The parent's list bounds the whole tree -- a subagent cannot reach a tool
+ * that is not here -- and an agent file narrows it further: an agent whose
+ * `tools:` list omits Bash has no Bash, measured (docs/RESEARCH-STUDIO.md,
+ * "Giving one agent a shell"). Only `experiment-runner` lists it, so the other
+ * eleven agents are where they were. The Coordinator itself cannot be narrowed
+ * that way and does keep a shell; what holds it is the gate below, not a list.
  */
-export const RESEARCH_BUILTINS = "WebSearch Task TodoWrite";
+export const RESEARCH_BUILTINS = "WebSearch Task TodoWrite Bash";
 
-/** Paperly's three MCP servers, plus the built-ins above. */
+/**
+ * Paperly's three MCP servers, plus the built-ins above.
+ *
+ * **`Bash` is deliberately not here.** A tool left off this list is one the
+ * CLI asks about before every call, and `PERMISSION_PROMPT_TOOL` is where it
+ * asks: so every command a flow wants to run becomes a card the user reads.
+ * Adding Bash here would turn the whole of phase 5 into an unattended shell.
+ */
 export const RESEARCH_ALLOWED_TOOLS = [
   "mcp__paperly__*",
   "mcp__research_state__*",
@@ -28,6 +39,22 @@ export const RESEARCH_ALLOWED_TOOLS = [
   "Task",
   "TodoWrite",
 ].join(",");
+
+/**
+ * The tool Claude Code calls to ask whether a tool call may proceed.
+ *
+ * Measured against 2.1.321: the CLI sends `tools/call` with
+ * `{tool_name, input, tool_use_id}` and expects back one text block holding
+ * `{"behavior":"allow","updatedInput":{…}}` or
+ * `{"behavior":"deny","message":"…"}`. It really is consulted for a
+ * *subagent's* call as well as the Coordinator's, which is what makes one gate
+ * enough for the whole tree.
+ *
+ * Without this flag the CLI answers for itself: it auto-accepts what it reads
+ * as safe (`echo`) and auto-denies the rest, so an experiment would never run
+ * and nobody would be asked. That is the measurement that decided this design.
+ */
+export const PERMISSION_PROMPT_TOOL = "mcp__research_state__approve_tool";
 
 /**
  * A tool waiting on the user's Allow must not be cut off at Claude Code's
@@ -138,6 +165,12 @@ export function researchArguments(input: ResearchFlagInput, mcpConfigPath: strin
     // Not `dontAsk`: this surface has write actions, and they wait on the user
     // through request_approval rather than being refused in silence.
     "--permission-mode", "default",
+    // Where "default" sends its questions. `host` is the CLI's own default, but
+    // it is passed explicitly: if it ever changed to `none`, every command
+    // would be denied in silence and the failure would look like a model that
+    // would not run the experiment.
+    "--permission-prompts", "host",
+    "--permission-prompt-tool", PERMISSION_PROMPT_TOOL,
     // Loads the workspace Paperly wrote: CLAUDE.md, .claude/agents,
     // .claude/commands. None of the user's own settings or hooks come with it.
     "--setting-sources", "project",
