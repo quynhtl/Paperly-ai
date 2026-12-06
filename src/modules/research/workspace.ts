@@ -52,9 +52,26 @@ function templateRoot(): Promise<string> {
   return rootUriPromise;
 }
 
+/**
+ * One file out of the plugin's own bundle.
+ *
+ * Not `Zotero.File.getContentsFromURLAsync`, which was used here first: it goes
+ * through `Zotero.HTTP.request`, and that parses the URL to strip credentials
+ * from it, reading `nsIURI.username`. A packed plugin's `rootURI` is a `jar:`
+ * URI, and `jar:` throws NS_ERROR_FAILURE on that getter -- so every template
+ * read failed inside the real app, while the out-of-app harness, which reads
+ * the same files straight off disk, passed. Measured in the app: `fetch` and
+ * `XMLHttpRequest` both read a `jar:` URI, and a `chrome://` URL for this
+ * plugin does not resolve from here at all.
+ */
 async function readTemplate(path: string): Promise<string> {
   const root = await templateRoot();
-  return Zotero.File.getContentsFromURLAsync(`${root}${TEMPLATE_FOLDER}/${path}`);
+  const url = `${root}${TEMPLATE_FOLDER}/${path}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`${url} returned ${response.status}`);
+  }
+  return response.text();
 }
 
 /** The template's own version, from the bundle. "0" when it has none. */

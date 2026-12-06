@@ -486,6 +486,48 @@ service, not a fake:
 - `write_run_file` with no run directory → `isError`, "There is no run directory
   in this flow".
 
+### The bug that only the real app could show
+
+Every flow died on its first step with "the coordinator's templates are missing
+from this build". `workspace.ts` read them with
+`Zotero.File.getContentsFromURLAsync`, which goes through `Zotero.HTTP.request`;
+that parses the URL to strip credentials out of it and reads `nsIURI.username`.
+A packed plugin's `rootURI` is a `jar:` URI, and `jar:` throws
+NS_ERROR_FAILURE on that getter.
+
+So nothing in the bundle could be read inside the app -- not the manifest, not
+`CLAUDE.md`, not one agent file. The out-of-app harness never saw it because it
+reads the same files straight off disk, and the earlier in-app checks never saw
+it because they opened the window, called the endpoints and listed the tools:
+none of that materializes a workspace. **No flow had ever actually run inside
+Paperly** until phase 5's run.
+
+Four readers were measured in the app rather than guessed at, which was worth
+doing, because the obvious alternative is also broken:
+
+| Reader | Result on the bundle |
+| --- | --- |
+| `Zotero.File.getContentsFromURLAsync` | NS_ERROR_FAILURE, `http.js:33 _parseURI` |
+| `fetch` on the `jar:` URI | works |
+| `XMLHttpRequest` | works |
+| `fetch` on `chrome://paperly-ai/...` | NetworkError |
+
+`readTemplate` now uses `fetch`.
+
+### Driving the window from inside the app
+
+The window's contents are React in Gecko. Gecko does not expose them to macOS
+accessibility, and a synthetic click from `System Events` never arrives, so the
+studio cannot be driven from outside the app at all -- a screenshot taken before
+and after such a click is identical byte for byte. A throwaway bootstrap plugin
+in the dev profile does it instead: it reads a command file, calls `.click()` on
+the same buttons a person clicks, and writes the window's state back out every
+second.
+
+It has no action that answers an approval card, and its one generic `click`
+refuses any selector that resolves inside `.pr-gate`. A harness that could click
+Allow would make every claim on this page unfalsifiable.
+
 ## How to test it by hand
 
 ```bash
