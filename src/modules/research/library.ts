@@ -19,8 +19,14 @@
 // A paper already in the library is *filed*, never copied: looked up by its
 // Zotero key when it came from the library in the first place, then by DOI,
 // then by arXiv id, then by exact title. Everything else here is additive --
-// a collection, two tags, one child note -- and nothing is ever deleted,
-// including when the user later says "not for me".
+// a collection, two tags, one child note, and a file when the item has none --
+// and nothing is ever deleted, including when the user later says "not for me".
+//
+// That file is the only thing this writes onto an item the user already had,
+// and it is here because a paper with no pages is not a paper to anything
+// downstream: `reader` has nothing to read, no keynote is written, and
+// `/ideate` goes on working from whatever `/new-project` found. See
+// `ensureFile`.
 //
 // The decisions about what an item looks like are in libraryPlan.ts, where a
 // test can hold them still. What is left here is the part that needs the app.
@@ -36,7 +42,7 @@ import {
   lookupIdentifier,
   noteDate,
   paperIdentity,
-  pdfUrlFor,
+  pdfUrlsFor,
   provenanceNote,
   tagsFor,
 } from "./libraryPlan";
@@ -50,6 +56,8 @@ export interface FiledPaper {
   created: boolean;
   /** True when a file is attached: the difference between readable and not. */
   hasFile: boolean;
+  /** True when that file is a PDF or an EPUB, rather than a web snapshot. */
+  hasPdf: boolean;
   /** How the metadata was got, for the report: a lookup, or the digest's row. */
   how: "lookup" | "metadata" | "already";
 }
@@ -218,6 +226,17 @@ interface TranslateSearch {
 /** Somebody else's service, inside a click the user is waiting on. */
 const LOOKUP_TIMEOUT_MS = 120_000;
 
+/**
+ * How long one paper may spend getting a file, over all the tries together.
+ *
+ * Per-step caps alone are not enough: three steps at two minutes each, across
+ * the handful of papers one card names, runs past the ten minutes the CLI
+ * waits for a tool and takes the whole flow down with it -- the same shape as
+ * the arXiv back-off that once hung `/read` for an hour. A paper that has cost
+ * two minutes and produced no file is a paper to report, not to keep trying.
+ */
+const FILE_BUDGET_MS = 120_000;
+
 async function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let cancel: (() => void) | null = null;
   try {
@@ -232,19 +251,42 @@ async function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promi
   }
 }
 
-/** True when the item has a file a reader could open. */
-export function hasReadableFile(item: Zotero.Item): boolean {
+/** Every attachment of the item, skipping the ids that no longer resolve. */
+function attachmentsOf(item: Zotero.Item): Zotero.Item[] {
   try {
+    const found: Zotero.Item[] = [];
     for (const id of (item.getAttachments() as number[]) || []) {
       const attachment = Zotero.Items.get(id) as Zotero.Item | false;
-      if (attachment && attachment.isFileAttachment?.()) {
-        return true;
+      if (attachment) {
+        found.push(attachment);
       }
     }
+    return found;
   } catch (error) {
     Zotero.logError(error as Error);
+    return [];
   }
-  return false;
+}
+
+/** True when the item has a file a reader could open, snapshots included. */
+export function hasReadableFile(item: Zotero.Item): boolean {
+  return attachmentsOf(item).some((attachment) => attachment.isFileAttachment?.());
+}
+
+/**
+ * True when the item has the kind of file `read_pages` can page through.
+ *
+ * A web snapshot is a file attachment and is not one of these. The difference
+ * matters twice: the lookup often saves a snapshot and no PDF -- that is what
+ * `saveAttachments` does with a publisher's landing page -- and asking only
+ * "is there a file" then answers yes and stops Paperly fetching the PDF that
+ * is sitting one link away. Measured on a real project: an Elsevier DOI
+ * resolved, the item landed, and nothing readable came with it.
+ */
+export function hasFullTextFile(item: Zotero.Item): boolean {
+  return attachmentsOf(item).some(
+    (attachment) => attachment.isPDFAttachment?.() || attachment.isEPUBAttachment?.(),
+  );
 }
 
 /** The item a lookup produced, or null when there was nothing to look up. */
@@ -276,12 +318,13 @@ async function importByIdentifier(
   }
 }
 
-/** One open-access PDF, for an item built from the digest's own metadata. */
-async function attachPdf(item: Zotero.Item, paper: KeptPaper["paper"], libraryID: number): Promise<void> {
-  const url = pdfUrlFor(paper);
-  if (!url) {
-    return;
-  }
+/** One PDF from a link Paperly can name. True when it landed. */
+async function attachPdf(
+  item: Zotero.Item,
+  url: string,
+  libraryID: number,
+  timeoutMs: number,
+): Promise<boolean> {
   try {
     await withTimeout(
       (
@@ -295,13 +338,86 @@ async function attachPdf(item: Zotero.Item, paper: KeptPaper["paper"], libraryID
         contentType: "application/pdf",
         title: "Preprint PDF",
       }),
-      LOOKUP_TIMEOUT_MS,
+      timeoutMs,
       "The PDF download",
     );
+    return true;
   } catch (error) {
     // The item is worth keeping without the file; the report says which ones
     // have no pages to read.
     Zotero.logError(error as Error);
+    return false;
+  }
+}
+
+/**
+ * Paperly's own menu item, "Find Available PDF", driven from here.
+ *
+ * The last step, and the only one that can reach a paper whose publisher is
+ * not a preprint server: the app walks the item's DOI and URL, then asks the
+ * open-access index, and attaches the first file that really is a PDF or an
+ * EPUB (`FIND_AVAILABLE_FILE_TYPES`). Nothing of the user's goes out with it
+ * -- the request carries the paper's DOI and nothing else -- and it is the
+ * same code path as the right-click the user would otherwise do by hand.
+ *
+ * `canFindFileForItem` is the app's own guard: no DOI and no URL means there
+ * is nothing to resolve, and it also refuses an item that already has a file.
+ */
+async function findAvailableFile(item: Zotero.Item, timeoutMs: number): Promise<boolean> {
+  const attachments = Zotero.Attachments as unknown as {
+    canFindFileForItem?(item: Zotero.Item): boolean;
+    addAvailableFile(item: Zotero.Item): Promise<Zotero.Item | false>;
+  };
+  try {
+    if (attachments.canFindFileForItem && !attachments.canFindFileForItem(item)) {
+      return false;
+    }
+    const saved = await withTimeout(
+      attachments.addAvailableFile(item),
+      timeoutMs,
+      "Find Available PDF",
+    );
+    return Boolean(saved);
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return false;
+  }
+}
+
+/**
+ * Makes sure the paper can actually be read, whichever way the item got here.
+ *
+ * This runs on every path, not just the one that builds an item from the
+ * digest's metadata. That was the hole: a lookup that resolved the record but
+ * brought no PDF left an item nothing downstream could use, and Paperly tried
+ * nothing further -- no link, no resolver -- because the metadata path was the
+ * only one that ever asked for a file. An item with no pages is not a paper
+ * for `reader`, `/read` or `/ideate`; it is a row that looks like one.
+ *
+ * Additive, like everything else here: it adds an attachment and touches no
+ * field, no tag and no file the user already had.
+ *
+ * Exported because the gate takes a second route to the same question: a card
+ * that names a paper already filed never reaches `fileKeptPapers`, and that
+ * paper is exactly the one a flow is about to ask `reader` to open.
+ */
+export async function ensureItemFile(item: Zotero.Item, paper: KeptPaper["paper"]): Promise<void> {
+  if (hasFullTextFile(item)) {
+    return;
+  }
+  const libraryID = (item as unknown as { libraryID: number }).libraryID;
+  const until = Date.now() + FILE_BUDGET_MS;
+  const left = () => until - Date.now();
+  for (const url of pdfUrlsFor(paper)) {
+    if (left() <= 0) {
+      return;
+    }
+    if (await attachPdf(item, url, libraryID, left())) {
+      return;
+    }
+  }
+  if (left() > 0) {
+    await findAvailableFile(item, left());
   }
 }
 
@@ -332,7 +448,6 @@ export async function fileKeptPapers(
       const tags = tagsFor(flowName);
       let item = await alreadyInLibrary(libraryID, paper);
       let how: FiledPaper["how"] = item ? "already" : "metadata";
-      let fetchFile = false;
       if (!item) {
         // The lookup first, because it is the only path that brings the PDF,
         // and a paper filed without one cannot be read by anything downstream.
@@ -352,7 +467,6 @@ export async function fileKeptPapers(
         }
         fresh.setCreators(paper.authors.map(creatorFor) as never);
         item = fresh;
-        fetchFile = true;
       }
       const created = how !== "already";
       for (const tag of tags) {
@@ -360,9 +474,10 @@ export async function fileKeptPapers(
       }
       item.addToCollection(collection.id);
       await item.saveTx();
-      if (fetchFile) {
-        await attachPdf(item, paper, libraryID);
-      }
+      // Including the paper the user already had: an item they saved for its
+      // metadata is still an item `/read` cannot open, and the whole point of
+      // filing it here is that a flow is about to try.
+      await ensureItemFile(item, paper);
       const note = provenanceNote(paper, candidate, flowName, noteDate(candidate.runAt));
       await attachNote(item, libraryID, note.markdown);
       result.filed.push({
@@ -372,6 +487,7 @@ export async function fileKeptPapers(
         created,
         how,
         hasFile: hasReadableFile(item),
+        hasPdf: hasFullTextFile(item),
       });
     } catch (error) {
       result.failures.push({

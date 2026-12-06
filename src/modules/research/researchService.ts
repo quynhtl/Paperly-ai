@@ -15,7 +15,7 @@ import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
 import { applyVerdict, latestPerPaper, newestRunPerFlow, verdictFor } from "./digest";
 import { gateRoute } from "./gateRoute";
-import { fileKeptPapers, hasReadableFile } from "./library";
+import { ensureItemFile, fileKeptPapers, hasFullTextFile, hasReadableFile } from "./library";
 import { papersToFile } from "./libraryPlan";
 import type { KeptPaper } from "./libraryPlan";
 import { paperIdsFrom, summarize } from "./libraryAdd";
@@ -745,6 +745,7 @@ async function addApprovedPapers(
         itemKey: "",
         how: "failed",
         hasFile: false,
+        hasPdf: false,
         problem: "no paper with that id in this project",
       });
       continue;
@@ -757,12 +758,21 @@ async function addApprovedPapers(
         Zotero.Libraries.userLibraryID,
         paper.itemKey,
       )) as Zotero.Item | false;
+      // A paper filed by an earlier run, before Paperly tried this hard for a
+      // file, is the likeliest one to be unreadable -- and a card naming it
+      // again is a flow saying it wants to read it now.
+      if (existing) {
+        await ensureItemFile(existing, paper).catch((error) => {
+          Zotero.logError(error as Error);
+        });
+      }
       outcomes.push({
         paperId,
         title: paper.title,
         itemKey: paper.itemKey,
         how: "already",
         hasFile: existing ? hasReadableFile(existing) : false,
+        hasPdf: existing ? hasFullTextFile(existing) : false,
         problem: existing ? "" : "the item key is recorded but the item is no longer in the library",
       });
       continue;
@@ -775,6 +785,7 @@ async function addApprovedPapers(
         itemKey: "",
         how: "failed",
         hasFile: false,
+        hasPdf: false,
         problem: "this paper has no scoring run, so there is nothing to file it under",
       });
       continue;
@@ -796,6 +807,7 @@ async function addApprovedPapers(
           itemKey: filed.itemKey,
           how: filed.how,
           hasFile: filed.hasFile,
+          hasPdf: filed.hasPdf,
           problem: "",
         });
       }
@@ -806,6 +818,7 @@ async function addApprovedPapers(
           itemKey: "",
           how: "failed",
           hasFile: false,
+          hasPdf: false,
           problem: failure.message,
         });
       }
@@ -831,6 +844,7 @@ async function addApprovedPapers(
       title: row.title,
       how: row.how,
       has_file: row.hasFile,
+      has_pdf: row.hasPdf,
       ...(row.problem ? { problem: row.problem } : {}),
     })),
     report,

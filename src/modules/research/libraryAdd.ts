@@ -28,6 +28,8 @@ export interface AddOutcome {
   how: "lookup" | "metadata" | "already" | "failed";
   /** Whether a file is attached -- the difference between readable and not. */
   hasFile: boolean;
+  /** Whether that file has pages: a PDF or an EPUB, not a web snapshot. */
+  hasPdf: boolean;
   /** Why it failed, when it did. */
   problem: string;
 }
@@ -80,7 +82,7 @@ export function summarize(outcomes: AddOutcome[]): string {
   const saved = outcomes.filter((row) => row.how === "lookup" || row.how === "metadata");
   const already = outcomes.filter((row) => row.how === "already");
   const failed = outcomes.filter((row) => row.how === "failed");
-  const withFile = saved.filter((row) => row.hasFile);
+  const withFile = saved.filter((row) => row.hasPdf);
   const lines: string[] = [];
   if (saved.length) {
     lines.push(
@@ -95,11 +97,24 @@ export function summarize(outcomes: AddOutcome[]): string {
   // Said for every item that landed, however it got there: an item with no
   // file is not a paper that can be read, and the whole chain downstream
   // treats a keynote as "this one has been read".
-  const noFile = [...saved, ...already].filter((row) => !row.hasFile);
+  const landed = [...saved, ...already];
+  const noFile = landed.filter((row) => !row.hasFile);
   if (noFile.length) {
     lines.push(
       `No file for ${noFile.map((row) => row.itemKey).join(", ")} -- the metadata is there, but ` +
         "`reader` cannot read pages that were never downloaded. Say so rather than reading it.",
+    );
+  }
+  // Told apart from "no file" because it reads differently rather than not at
+  // all: `read_pages` hands out sections of the saved page, and a landing page
+  // is mostly the abstract. A keynote written from one would look like a
+  // keynote and be worth less than none.
+  const snapshotOnly = landed.filter((row) => row.hasFile && !row.hasPdf);
+  if (snapshotOnly.length) {
+    lines.push(
+      `Only a web snapshot for ${snapshotOnly.map((row) => row.itemKey).join(", ")} -- no PDF was ` +
+        "available, so `read_pages` gives sections of a saved page rather than the paper's own " +
+        "pages. Check it is the paper before writing a keynote from it.",
     );
   }
   if (failed.length) {

@@ -9,7 +9,7 @@ import {
   lookupIdentifier,
   noteDate,
   paperIdentity,
-  pdfUrlFor,
+  pdfUrlsFor,
   papersToFile,
   provenanceNote,
   tagsFor,
@@ -109,29 +109,84 @@ test("a paper named by nothing the outside world knows gets no look-up", () => {
 });
 
 test("an arXiv paper always has a PDF to fall back on", () => {
-  assert.equal(pdfUrlFor(paper()), "https://arxiv.org/pdf/2611.02612");
+  assert.deepEqual(pdfUrlsFor(paper()), ["https://arxiv.org/pdf/2611.02612"]);
+});
+
+test("an arXiv row keeps no prefix, whatever shape the tool wrote it in", () => {
+  // Found in the app: the lookup asked `id_list=arXiv%3A2612.03276` and got
+  // nothing, the PDF link became `/pdf/arXiv:2612.03276`, and the item's
+  // archiveID read "arXiv:arXiv:2612.03276". One unstripped prefix, three
+  // wrong answers.
+  for (const sourceId of ["2612.03276", "arXiv:2612.03276", "arXiv:2612.03276v2", "2612.03276v3"]) {
+    const row = paper({ source: "arxiv", sourceId, url: "" });
+    assert.equal(paperIdentity(row.source, row.sourceId, row.url).arxivId, "2612.03276", sourceId);
+    assert.deepEqual(lookupIdentifier(row), { arXiv: "2612.03276" }, sourceId);
+    assert.deepEqual(pdfUrlsFor(row), ["https://arxiv.org/pdf/2612.03276"], sourceId);
+    assert.equal(fieldsFor(row).archiveID, "arXiv:2612.03276", sourceId);
+  }
+});
+
+test("an arXiv id written the way every scholar tool writes it still resolves", () => {
+  // "arXiv:2612.01503v2" is what the tools hand back whatever found the paper,
+  // and a row of that shape could neither be matched nor fetched before.
+  assert.deepEqual(pdfUrlsFor(paper({ source: "s2", sourceId: "arXiv:2612.01503v2", url: "" })), [
+    "https://arxiv.org/pdf/2612.01503",
+  ]);
 });
 
 test("an OpenReview forum link resolves to its PDF", () => {
-  assert.equal(
-    pdfUrlFor(paper({ source: "openreview", sourceId: "xYz123", url: "https://openreview.net/forum?id=xYz123" })),
-    "https://openreview.net/pdf?id=xYz123",
+  assert.deepEqual(
+    pdfUrlsFor(paper({ source: "openreview", sourceId: "xYz123", url: "https://openreview.net/forum?id=xYz123" })),
+    ["https://openreview.net/pdf?id=xYz123"],
   );
 });
 
 test("a direct PDF link is used as it is", () => {
-  assert.equal(
-    pdfUrlFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing.pdf" })),
-    "https://example.org/papers/thing.pdf",
+  assert.deepEqual(
+    pdfUrlsFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing.pdf" })),
+    ["https://example.org/papers/thing.pdf"],
+  );
+});
+
+test("a PDF link with a query is still a PDF link", () => {
+  assert.deepEqual(
+    pdfUrlsFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/get.pdf?id=7" })),
+    ["https://example.org/get.pdf?id=7"],
   );
 });
 
 test("a landing page is not passed off as a PDF", () => {
   // Fetching one would attach an HTML page saved as a PDF, which is worse than
   // no file: `reader` would read it and report on it.
-  assert.equal(
-    pdfUrlFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing" })),
-    "",
+  assert.deepEqual(
+    pdfUrlsFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing" })),
+    [],
+  );
+});
+
+test("a DOI-only paper names no link, which is what sends it to the resolver", () => {
+  // Nothing here can guess a publisher's file name. An empty list is the
+  // signal for library.ts to fall back to Paperly's own Find Available PDF,
+  // which is the only step that reaches a paper like this one -- measured on
+  // an Elsevier DOI whose item landed with no file at all.
+  assert.deepEqual(
+    pdfUrlsFor(
+      paper({
+        source: "s2",
+        sourceId: "DOI:10.1016/j.aei.2026.105454",
+        url: "https://doi.org/10.1016/j.aei.2026.105454",
+      }),
+    ),
+    [],
+  );
+});
+
+test("an arXiv paper with a PDF link of its own gets both, best first", () => {
+  // One failing says nothing about the other: arXiv throttles bursts, and a
+  // mirror can be down while the canonical copy is there.
+  assert.deepEqual(
+    pdfUrlsFor(paper({ url: "https://example.org/mirror/2611.02612.pdf" })),
+    ["https://arxiv.org/pdf/2611.02612", "https://example.org/mirror/2611.02612.pdf"],
   );
 });
 

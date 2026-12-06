@@ -33,6 +33,7 @@ const outcome = (patch = {}) => ({
   itemKey: "ABCD1234",
   how: "lookup",
   hasFile: true,
+  hasPdf: true,
   problem: "",
   ...patch,
 });
@@ -44,9 +45,20 @@ test("the report names the item keys, because that is what reader is given", () 
 });
 
 test("a paper saved without a file is called out, not counted as readable", () => {
-  const text = summarize([outcome({ hasFile: false })]);
+  const text = summarize([outcome({ hasFile: false, hasPdf: false })]);
   assert.match(text, /No file for ABCD1234/);
   assert.match(text, /cannot read pages/);
+  assert.match(text, /0 with the PDF attached/);
+});
+
+test("a snapshot is not counted as the paper", () => {
+  // The lookup saves the publisher's landing page when it can find no PDF.
+  // Calling that "the PDF attached" would send `reader` at an abstract and
+  // get back a keynote that looks like every other keynote.
+  const text = summarize([outcome({ hasFile: true, hasPdf: false })]);
+  assert.match(text, /0 with the PDF attached/);
+  assert.match(text, /Only a web snapshot for ABCD1234/);
+  assert.doesNotMatch(text, /No file for/);
 });
 
 test("a paper already in the library is reported as already there", () => {
@@ -57,13 +69,15 @@ test("an item with no file is called out however it got there", () => {
   // A paper added on an earlier run, whose item the user has since deleted,
   // is "already added" and not readable. Both have to be said, or `reader` is
   // sent at pages that do not exist.
-  const text = summarize([outcome({ how: "already", hasFile: false })]);
+  const text = summarize([outcome({ how: "already", hasFile: false, hasPdf: false })]);
   assert.match(text, /Already in the library/);
   assert.match(text, /No file for ABCD1234/);
 });
 
 test("a failure carries its reason", () => {
-  const text = summarize([outcome({ how: "failed", itemKey: "", problem: "the lookup found nothing" })]);
+  const text = summarize([
+    outcome({ how: "failed", itemKey: "", hasFile: false, hasPdf: false, problem: "the lookup found nothing" }),
+  ]);
   assert.match(text, /Could not add 1/);
   assert.match(text, /the lookup found nothing/);
 });

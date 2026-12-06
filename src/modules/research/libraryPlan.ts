@@ -54,12 +54,26 @@ export function paperIdentity(
   // source_id while its link points at huggingface.co. Reading only
   // `source === "arxiv"` missed every one of those -- measured on a real
   // project, where the paper could neither be matched nor looked up.
+  //
+  // The prefix has to come off on the `arxiv` branch too. A row whose source
+  // *is* arXiv carries whichever shape the tool that found it wrote, and that
+  // is "arXiv:2612.03276" as often as "2612.03276". Left on, it rode into
+  // every use of the id at once: Zotero's lookup asked
+  // `id_list=arXiv%3A2612.03276` and got nothing back, so the item was built
+  // from the digest's own metadata with no snapshot; the PDF link became
+  // `arxiv.org/pdf/arXiv:2612.03276`, which only worked because arXiv is
+  // lenient about it; and `archiveID` was written as "arXiv:arXiv:2612.03276"
+  // in the user's library. Seen in the app on 2026-12-06.
+  const bare = (value: string): string => {
+    const withPrefix = ARXIV_PREFIX.exec(value);
+    return (withPrefix ? withPrefix[1] : value).replace(/v\d+$/, "");
+  };
   const prefixed = ARXIV_PREFIX.exec(id);
   return {
     doi: fromId ? tidyDoi(fromId[1]) : fromLink ? tidyDoi(fromLink[1]) : null,
     arxivId:
       source === "arxiv" && id
-        ? id.replace(/v\d+$/, "")
+        ? bare(id)
         : prefixed
           ? prefixed[1]
           : arxivLink
@@ -86,23 +100,39 @@ export function lookupIdentifier(paper: PaperRecord): { arXiv: string } | { DOI:
 }
 
 /**
- * A PDF to fetch when the lookup found nothing.
+ * Every PDF worth trying for this paper, best first.
  *
  * Only links that are a PDF or that are certain to redirect to one. A guess
  * here does not produce a thin item, it produces an item with an HTML page
  * saved as a PDF attachment, which is worse: `reader` would read it.
+ *
+ * A list rather than one link, because the first one can fail for reasons that
+ * say nothing about the second -- arXiv throttling a burst, a publisher's
+ * mirror being down -- and an item with no file is the one outcome that costs
+ * the user the whole chain downstream. Empty is a real answer: a DOI-only
+ * paper has no link anyone can name without asking a resolver, which is
+ * library.ts's last step, not this one's.
  */
-export function pdfUrlFor(paper: PaperRecord): string {
+export function pdfUrlsFor(paper: PaperRecord): string[] {
+  const urls: string[] = [];
+  const add = (url: string) => {
+    if (url && !urls.includes(url)) {
+      urls.push(url);
+    }
+  };
   const { arxivId } = paperIdentity(paper.source, paper.sourceId, paper.url);
   if (arxivId) {
-    return `https://arxiv.org/pdf/${arxivId}`;
+    add(`https://arxiv.org/pdf/${arxivId}`);
   }
   const url = (paper.url || "").trim();
   if (/^https?:\/\//i.test(url) && /\.pdf($|[?#])/i.test(url)) {
-    return url;
+    add(url);
   }
   const forum = /openreview\.net\/(?:forum|pdf)\?id=([^\s&#]+)/i.exec(url);
-  return forum ? `https://openreview.net/pdf?id=${forum[1]}` : "";
+  if (forum) {
+    add(`https://openreview.net/pdf?id=${forum[1]}`);
+  }
+  return urls;
 }
 
 /* ------------------------------------------------------------- item shape */

@@ -1287,14 +1287,14 @@ What that one path now does per paper:
    metadata, exactly as the toolbar's own lookup does. Two minutes is the cap:
    a lookup that hangs is a flow that hangs;
 3. falls back, when there is no identifier or the lookup finds nothing, to an
-   item built from what the digest already knew (`libraryPlan.ts`), plus
-   `Zotero.Attachments.importFromURL` for a PDF link that can be worked out
-   (arXiv's `/pdf/`, OpenReview's `pdf?id=`, or a `.pdf` URL);
-4. writes the Zotero item key into the new `papers.item_key` column and marks
+   item built from what the digest already knew (`libraryPlan.ts`);
+4. **makes sure the item has a file, whichever of those three produced it**
+   (`ensureItemFile`). See below: this is the step that was missing;
+5. writes the Zotero item key into the new `papers.item_key` column and marks
    the paper added -- on both routes, because the key is the thing `reader` is
    given later;
-5. answers the Coordinator with `added`, one entry per paper, each holding
-   `paper_id`, `item_key`, `how` and `has_file`.
+6. answers the Coordinator with `added`, one entry per paper, each holding
+   `paper_id`, `item_key`, `how`, `has_file` and `has_pdf`.
 
 That answer is what makes the next step possible: `reader` is given an **item
 key**, and until now nothing in the state could produce one.
@@ -1306,18 +1306,91 @@ look it up by, the PDF to fall back on, the item type, the fields, the note.
 ends of the gate -- which ids a card is asking for, and the sentence the
 Coordinator reports.
 
-Two identity rules are in the tests because real runs broke on them.
+Three identity rules are in the tests because real runs broke on them.
 `DOI:10.1109` on its own is not a DOI -- a run once recorded a paper under a DOI
 prefix with an unrelated number. And `arXiv:2612.01503` is an arXiv id whatever
 `source` the row carries: reading only `source === "arxiv"` missed every paper
 Hugging Face and Semantic Scholar handed back, which could then neither be
 matched against the library nor looked up.
 
+The third was found in the app on 2026-12-06, and it is the same prefix from the
+other side. A row whose `source` **is** `arxiv` carries whichever shape the tool
+that found it wrote, and `arXiv:2612.03276` is as common as `2612.03276` -- but
+the `arxiv` branch only stripped a version suffix, so the prefix rode into every
+use of the id at once. Measured, on one paper:
+
+- Zotero's lookup asked `export.arxiv.org/api/query?id_list=arXiv%3A2612.03276`
+  and got "Could not find a result using arXiv.org", so the item was built from
+  the digest's own metadata, with no snapshot and no arXiv subject tags;
+- the fallback link became `arxiv.org/pdf/arXiv:2612.03276`, which returned 200
+  only because arXiv is lenient about it -- the file landed by luck;
+- and `archiveID` was written into the user's library as
+  `arXiv:arXiv:2612.03276`.
+
+One unstripped prefix, three wrong answers, and the only visible symptom was an
+item that looked a little thin. `paperIdentity` now strips it on both branches.
+After the fix the same kind of row resolves through the translator and arrives
+with *Preprint PDF*, *Snapshot*, the author's own comment note and the real
+arXiv categories as tags.
+
 **A record with no file is not a paper that can be read.** `read_pages` has
 nothing to return for it. The report names those items separately, `reader` is
 told to write no keynote from an abstract, and `/read` reports them as unread.
 A thin keynote is worse than none: everything downstream treats a keynote as
 "this paper has been read".
+
+### Getting the file, and the hole that was in it
+
+For a while, only *one* of the three routes above ever asked for a file. The
+flag that fetched a PDF was set where the item was built from the digest's own
+metadata, and nowhere else -- so a lookup that resolved the record and brought
+nothing with it ended there, and Paperly tried no link and no resolver. Seen
+on a real project (`Agent gaps`): an Elsevier DOI
+(`10.1016/j.aei.2026.105454`) resolved, the item landed with its title,
+authors and the provenance note, and it had no pages. Nothing downstream could
+use it, and the report called it added.
+
+So the question moved off the route and onto the item. `ensureItemFile(item,
+paper)` runs on every route, and is the only thing in this surface that writes
+onto an item the user already had (their decision, 2026-12-06):
+
+1. **Has it a file with pages already?** `hasFullTextFile` -- a PDF or an EPUB.
+   Deliberately not "has it any file": `saveAttachments: true` on a publisher's
+   landing page saves a *snapshot*, and asking only "is there a file" answers
+   yes and stops Paperly fetching the PDF one link away. That is the second
+   half of the same bug.
+2. **Every link Paperly can name**, in order, through
+   `Zotero.Attachments.importFromURL`: arXiv's `/pdf/`, a `.pdf` URL,
+   OpenReview's `pdf?id=`. A list rather than one link, because the first
+   failing says nothing about the second -- arXiv throttles bursts.
+   `pdfUrlsFor` is pure and tested; it names nothing it is not sure of, since
+   an HTML page saved as a PDF is worse than no file.
+3. **Paperly's own "Find Available PDF"**, `Zotero.Attachments.addAvailableFile`
+   -- the same code as the right-click the user would otherwise do by hand. It
+   walks the item's DOI and URL, then the open-access index, and attaches only
+   what really is a PDF or an EPUB (`FIND_AVAILABLE_FILE_TYPES`). This is the
+   only step that reaches a paper whose publisher is not a preprint server.
+   The paper's DOI is all that leaves the machine; `canFindFileForItem` is the
+   app's own guard, and refuses an item with no DOI and no URL.
+
+One paper gets **two minutes for all three steps together**, not two minutes
+each, and every failure is logged and stepped over. The budget is the lesson
+from the arXiv back-off that once hung `/read` for an hour: three steps at two
+minutes, across the handful of papers a card names, runs past the ten minutes
+the CLI waits for a tool and takes the flow down with it. An item is worth
+keeping without a file, and the report says which ones those are.
+
+The gate takes a second route to the same question. A card naming a paper
+already filed never reaches `fileKeptPapers` -- it is answered `already` from
+the state -- so that branch calls `ensureItemFile` too. A paper filed by an
+earlier run, before Paperly tried this hard, is the likeliest one to be
+unreadable, and a card naming it again is a flow saying it wants to read it
+now.
+
+`has_pdf` is reported beside `has_file` because they are different answers.
+"Added, 1 with the PDF attached" counts files with pages; an item holding only
+a snapshot gets its own sentence, since `read_pages` hands out sections of a
+saved page and a landing page is mostly the abstract.
 
 ### `/read`, the ninth flow
 

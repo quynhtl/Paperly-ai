@@ -741,21 +741,37 @@ Every step below is something that used to look fine and do nothing.
    button files into, because both ways in go through one path. The item is
    there, with a **Preprint PDF** under it: open it, it has to render. It also
    carries the `Paperly: kept` tag and the *Why Research Studio kept this* note.
-   An item with no attachment means the lookup fell through to the metadata
-   path; the notice in the window says which papers have no file, and that list
-   has to match what you see.
-3. The same run then reads what it added: one `reader` stage per paper, and the
+   An item with no attachment at all means every step of `ensureItemFile`
+   came back empty; the notice in the window says which papers have no file,
+   and that list has to match what you see.
+3. **A paper with a DOI and no preprint.** Keep a row whose only identifier is
+   a publisher DOI (an Elsevier or Springer paper from `/daily-digest`) and
+   add it. The lookup resolves the metadata and brings no file, so Paperly
+   falls through to *Find Available PDF*: either a PDF appears under the item,
+   or the notice names that item under "No file". What must **not** happen is
+   the old behaviour -- an item with the note, the tags and nothing to read,
+   reported as added with no mention of the missing file.
+4. **A snapshot is not the paper.** If an item comes back with only a
+   *Snapshot* under it, the report has to say "Only a web snapshot for
+   `<key>`" and must not count it in "N with the PDF attached".
+5. **A paper already filed, with no file.** Ask `/read` for a paper that is
+   already in the library (`added_to_library` is 1) and whose item has no PDF.
+   Paperly tops it up rather than reporting it readable: the item gains a file,
+   or the report names it. Its fields, tags and existing attachments are
+   untouched -- this is the one case where Paperly writes to an item the user
+   already had.
+6. The same run then reads what it added: one `reader` stage per paper, and the
    report names a keynote id per paper. `get_keynotes` has to show them.
-4. **Allow the same card twice** (run `/read` again on the same paper). The
+7. **Allow the same card twice** (run `/read` again on the same paper). The
    second run reports it as already in the library and does not make a second
    item or a second `papers` row.
-5. Run `/ideate`. It must not repeat the last run: with newly-read keynotes it
+8. Run `/ideate`. It must not repeat the last run: with newly-read keynotes it
    says so and runs `gap-analyst` on those; with ideas nobody rated it goes
    straight to the council; with nothing missing it presents the ranking that
    exists and names `/read` as the way to get new material. **A run that ends
    with "I didn't rerun ideation" and nothing else is the bug this was built
    for.**
-6. Decline an `add_to_library` card. Nothing is added, `added_to_library` stays
+9. Decline an `add_to_library` card. Nothing is added, `added_to_library` stays
    0, and the flow does not ask again in another shape.
 
 #### The window's layout, and finding a paper again
