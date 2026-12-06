@@ -55,3 +55,15 @@ Gemini_Generated_Image*.png
 # tree, so nothing of them can be committed by accident. CLAUDE.md is the only
 # thing it leaves in a repo; .claude/ is covered under the agent folders above.
 CLAUDE.md
+
+# ...except this one. It is not a file for Claude working on Paperly: it is a
+# shipped asset, the Research Studio coordinator's instructions, copied out of
+# the .xpi into the user's own workspace at run time (see
+# src/modules/research/workspace.ts). A bare rule matches at every depth, so it
+# also matched this, and Research Studio was built and tested for a while from a
+# file that existed on one machine only -- a fresh clone, and CI, would have
+# produced an .xpi whose coordinator had no instructions at all.
+#
+# ADR-0009 is about files that instruct an AI *about this repository*. This one
+# is product, so it belongs in git.
+!addon/research-workspace/CLAUDE.md
