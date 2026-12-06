@@ -13,7 +13,12 @@ import {
   callScholarSearchTool,
   createScholarSearchHost,
   createThrottle,
+  ARXIV_BACKOFF_BASE_MS,
+  ARXIV_BACKOFF_MAX_MS,
+  arxivBackoffMs,
+  arxivFailure,
   openreviewFailure,
+  retryAfterMs,
   parseArxivAtom,
   qualityFromLabel,
   scoreCandidate,
@@ -613,4 +618,104 @@ test("the other failures each say their own thing", () => {
 
 test("a body that is not JSON does not throw on the way to the message", () => {
   assert.match(openreviewFailure(403, "<html>nope</html>", "x"), /HTTP 403/);
+});
+
+/* ----------------------------- going slower when arXiv says no */
+
+test("Retry-After is read in both shapes servers send", () => {
+  const now = Date.parse("2026-12-06T05:00:00Z");
+  assert.equal(retryAfterMs("30", now), 30000);
+  assert.equal(retryAfterMs(" 120 ", now), 120000);
+  assert.equal(retryAfterMs("Sun, 06 Dec 2026 05:01:00 GMT", now), 60000);
+  // A date already past is not an answer, and neither is nonsense.
+  assert.equal(retryAfterMs("Sun, 06 Dec 2026 04:59:00 GMT", now), null);
+  assert.equal(retryAfterMs("soon", now), null);
+  assert.equal(retryAfterMs("", now), null);
+});
+
+test("the wait doubles while arXiv keeps refusing, and is capped", () => {
+  const now = 0;
+  assert.equal(arxivBackoffMs("", 1, now), ARXIV_BACKOFF_BASE_MS);
+  assert.equal(arxivBackoffMs("", 2, now), ARXIV_BACKOFF_BASE_MS * 2);
+  assert.equal(arxivBackoffMs("", 3, now), ARXIV_BACKOFF_BASE_MS * 4);
+  assert.equal(arxivBackoffMs("", 40, now), ARXIV_BACKOFF_MAX_MS);
+  // What the server asked for wins over the guess, up to the same cap.
+  assert.equal(arxivBackoffMs("45", 1, now), 45000);
+  assert.equal(arxivBackoffMs("99999", 1, now), ARXIV_BACKOFF_MAX_MS);
+});
+
+test("a refusal tells the model not to do the thing that cannot help", () => {
+  const text = arxivFailure(429, 15000);
+  assert.match(text, /HTTP 429/);
+  assert.match(text, /15 seconds/);
+  assert.match(text, /do not\s+need to wait yourself/);
+  // The old message said "try one simpler query" for every status, so a
+  // throttled model simplified and asked again, twice.
+  assert.match(text, /simplifying the query will not help/);
+  // A dropped connection is arXiv refusing too, and reads as one.
+  assert.match(arxivFailure(0, 30000), /dropped the connection/);
+  assert.match(arxivFailure(0, 30000), /30 seconds/);
+  // A malformed query is the one case where the query really is the problem.
+  assert.match(arxivFailure(400, 0), /simpler query/);
+  assert.doesNotMatch(arxivFailure(400, 0), /holding the next/);
+  assert.match(arxivFailure(503, 0), /HTTP 503/);
+});
+
+test("a 429 makes the next arXiv call wait, without the model asking it to", async () => {
+  const clock = fakeClock();
+  const answers = [{ status: 429, text: "", retryAfter: "40" }, { status: 200, text: fixture("arxiv-query.atom") }];
+  let call = 0;
+  const d = {
+    fetchText: async () => answers[Math.min(call++, answers.length - 1)],
+    s2ApiKey: () => "",
+    now: clock.now,
+    sleep: clock.sleep,
+    version: "0.9.40",
+  };
+
+  const refused = await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /40 seconds/);
+
+  const sleptBefore = clock.sleeps.reduce((a, b) => a + b, 0);
+  await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  const sleptAfter = clock.sleeps.reduce((a, b) => a + b, 0);
+  // The second call really waited: the penalty is the throttle's, not advice.
+  assert.ok(
+    sleptAfter - sleptBefore >= 40000,
+    `second call waited ${sleptAfter - sleptBefore}ms, expected at least 40000`,
+  );
+});
+
+test("an answer clears the strikes, so a later refusal starts over", async () => {
+  const clock = fakeClock();
+  const answers = [
+    { status: 429, text: "" },
+    { status: 429, text: "" },
+    { status: 200, text: fixture("arxiv-query.atom") },
+    { status: 429, text: "" },
+  ];
+  let call = 0;
+  const d = {
+    fetchText: async () => answers[Math.min(call++, answers.length - 1)],
+    s2ApiKey: () => "",
+    now: clock.now,
+    sleep: clock.sleep,
+    version: "0.9.40",
+  };
+  const first = await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  assert.match(first.text, new RegExp(`${ARXIV_BACKOFF_BASE_MS / 1000} seconds`));
+  const second = await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  assert.match(second.text, new RegExp(`${(ARXIV_BACKOFF_BASE_MS * 2) / 1000} seconds`));
+  await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  const fourth = await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  assert.match(fourth.text, new RegExp(`${ARXIV_BACKOFF_BASE_MS / 1000} seconds`));
+});
+
+test("penalize holds a call that was already queued", async () => {
+  const clock = fakeClock();
+  const throttle = createThrottle(clock, 0);
+  throttle.penalize(5000);
+  await throttle.run(async () => "done");
+  assert.ok(clock.sleeps.includes(5000), `slept ${JSON.stringify(clock.sleeps)}`);
 });

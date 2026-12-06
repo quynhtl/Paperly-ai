@@ -23,6 +23,19 @@ import type { McpHost, McpTool, McpToolResult } from "../../agent/mcpProtocol";
 
 /** arXiv's published rate limit, in milliseconds. Not a tuning knob. */
 export const ARXIV_MIN_INTERVAL_MS = 3000;
+/**
+ * Where the wait starts when arXiv refuses and does not say for how long, and
+ * how far it is allowed to grow.
+ *
+ * One request every three seconds is arXiv's published rate, and Paperly has
+ * always honoured it -- yet a real digest still collected `429, 429, HTTP 0`
+ * from three calls in a row. The interval is a floor, not a promise: arXiv
+ * answers for its own reasons, and when it refuses the only correct response is
+ * to go slower, not to rephrase the query. Three seconds later is not slower in
+ * any way arXiv would notice.
+ */
+export const ARXIV_BACKOFF_BASE_MS = 15000;
+export const ARXIV_BACKOFF_MAX_MS = 300000;
 
 /** Results are read by a model in a long flow: keep each answer small. */
 const RESULT_LIMIT = 4000;
@@ -32,7 +45,15 @@ const CONTEXT_LIMIT = 220;
 
 export interface ScholarDependencies {
   /** One HTTP GET. The real one is Zotero.HTTP.request; the test fakes it. */
-  fetchText(url: string, headers?: Record<string, string>): Promise<{ status: number; text: string }>;
+  fetchText(
+    url: string,
+    headers?: Record<string, string>,
+  ): Promise<{
+    status: number;
+    text: string;
+    /** The `Retry-After` header when the server sent one, raw. */
+    retryAfter?: string;
+  }>;
   /** The Semantic Scholar key from the pref agent.research.s2ApiKey, or "". */
   s2ApiKey(): string;
   now(): number;
@@ -43,6 +64,14 @@ export interface ScholarDependencies {
 /* -------------------------------------------------------------- throttle */
 
 export interface Throttle {
+  /**
+   * Hold every later call back by at least this long, on top of the usual
+   * interval. This is how a refusal reaches the *next* request: a model told
+   * "wait a few seconds" does not wait, it asks again, and arXiv answers 429
+   * again. Making the wait the throttle's job rather than the model's is what
+   * turns three refusals into one.
+   */
+  penalize(ms: number): void;
   run<T>(task: () => Promise<T>): Promise<T>;
 }
 
@@ -62,6 +91,8 @@ export function createThrottle(
   // request does not stop the ones behind it; the caller still sees its own.
   let queue: Promise<unknown> = Promise.resolve();
   let startedLast: number | null = null;
+  /** Set by penalize: no call starts before this moment. */
+  let notBefore = 0;
 
   function run<T>(task: () => Promise<T>): Promise<T> {
     const result = queue.then(async () => {
@@ -70,6 +101,12 @@ export function createThrottle(
         if (remaining > 0) {
           await deps.sleep(remaining);
         }
+      }
+      // Read after the interval wait, not before: a penalty handed out while
+      // this call was queued still applies to it.
+      const held = notBefore - deps.now();
+      if (held > 0) {
+        await deps.sleep(held);
       }
       startedLast = deps.now();
       return task();
@@ -81,10 +118,86 @@ export function createThrottle(
     return result;
   }
 
-  return { run };
+  function penalize(ms: number): void {
+    if (ms > 0) {
+      notBefore = Math.max(notBefore, deps.now() + ms);
+    }
+  }
+
+  return { run, penalize };
+}
+
+/**
+ * How long a `Retry-After` header asks for, in milliseconds, or null.
+ *
+ * The header comes in two shapes and servers use both: a number of seconds, and
+ * an HTTP date. A date in the past, or one we cannot read, is not an answer.
+ */
+export function retryAfterMs(header: string, now: number): number | null {
+  const text = String(header || "").trim();
+  if (!text) {
+    return null;
+  }
+  if (/^\d+$/.test(text)) {
+    return Number(text) * 1000;
+  }
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) {
+    return null;
+  }
+  const wait = at - now;
+  return wait > 0 ? wait : null;
+}
+
+/**
+ * How long to hold arXiv off after it refuses.
+ *
+ * What the server asked for, if it asked; otherwise doubling from the base, so
+ * a flow that keeps being refused keeps giving more room instead of knocking at
+ * the same rate. `strikes` counts refusals in a row: it is reset by the first
+ * answer that comes back.
+ */
+export function arxivBackoffMs(header: string, strikes: number, now: number): number {
+  const asked = retryAfterMs(header, now);
+  if (asked !== null) {
+    return Math.min(asked, ARXIV_BACKOFF_MAX_MS);
+  }
+  const doubled = ARXIV_BACKOFF_BASE_MS * 2 ** Math.max(0, strikes - 1);
+  return Math.min(doubled, ARXIV_BACKOFF_MAX_MS);
+}
+
+/**
+ * What to tell a model when arXiv will not answer.
+ *
+ * The old message -- "It rejects malformed queries and throttles callers; wait
+ * a few seconds and try one simpler query" -- was given for every status, so a
+ * throttled model did the one thing that cannot help: it simplified the query
+ * and asked again, immediately, twice. A refusal and a bad query are different
+ * problems and only one of them is the caller's fault.
+ */
+export function arxivFailure(status: number, waitMs: number): string {
+  const seconds = Math.round(waitMs / 1000);
+  if (status === 429 || status === 0) {
+    const what =
+      status === 429
+        ? "arXiv is refusing requests from this machine for now (HTTP 429)"
+        : "arXiv dropped the connection without answering, which is how it refuses when it is busy";
+    return (
+      `${what}. Paperly is already holding the next arXiv call back by about ${seconds} seconds, so you do not ` +
+      "need to wait yourself, and simplifying the query will not help -- it is the rate, not the query. Ask once " +
+      "more if arXiv matters to this flow; if it refuses again, score on the other sources and say in your report " +
+      "that arXiv was out for this run."
+    );
+  }
+  if (status === 400) {
+    return "arXiv rejected the query as malformed (HTTP 400). Try one simpler query: fewer terms, one category.";
+  }
+  return `arXiv answered HTTP ${status}. Report it and score on the other sources.`;
 }
 
 const throttles = new WeakMap<ScholarDependencies, Throttle>();
+/** Refusals in a row, per dependency set: reset by the first real answer. */
+const arxivStrikes = new WeakMap<ScholarDependencies, number>();
 
 /** One throttle per dependency object, so it spans calls within a flow. */
 function arxivThrottle(deps: ScholarDependencies): Throttle {
@@ -540,15 +653,20 @@ async function arxivQuery(args: Record<string, unknown>, deps: ScholarDependenci
     encodeURIComponent(searchQuery(categories, keywords)) +
     `&start=0&max_results=${wanted}&sortBy=submittedDate&sortOrder=descending`;
 
-  const answer = await arxivThrottle(deps).run(() =>
-    deps.fetchText(url, { Accept: "application/atom+xml" }),
-  );
+  const throttle = arxivThrottle(deps);
+  const answer = await throttle.run(() => deps.fetchText(url, { Accept: "application/atom+xml" }));
   if (answer.status < 200 || answer.status >= 300) {
-    return {
-      text: `arXiv answered HTTP ${answer.status}. It rejects malformed queries and throttles callers; wait a few seconds and try one simpler query.`,
-      isError: true,
-    };
+    let waitMs = 0;
+    if (answer.status === 429 || answer.status === 0) {
+      const strikes = (arxivStrikes.get(deps) ?? 0) + 1;
+      arxivStrikes.set(deps, strikes);
+      waitMs = arxivBackoffMs(answer.retryAfter ?? "", strikes, deps.now());
+      throttle.penalize(waitMs);
+    }
+    return { text: arxivFailure(answer.status, waitMs), isError: true };
   }
+  // An answer clears the slate: the next refusal starts the back-off over.
+  arxivStrikes.delete(deps);
   const entries = parseArxivAtom(answer.text);
   if (!entries.length) {
     if (!/<feed[\s>]/.test(answer.text)) {

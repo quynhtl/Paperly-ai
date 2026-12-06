@@ -555,7 +555,35 @@ says plainly that the id is not the problem, and tells the scout not to retry
 and not to substitute another venue, because both are what a helpful model does
 next.
 
-### arXiv was being called over plain http
+### arXiv refused three times in a row, and was asked three times
+
+A digest collected `429, 429, HTTP 0` from three arXiv calls and came back
+without a single new preprint. Paperly has always honoured arXiv's published
+rate -- one request every three seconds -- but the interval is a floor, not a
+promise: arXiv answers for its own reasons, and when it refuses, three seconds
+later is not slower in any way it would notice.
+
+Worse, the message said what to do, and what it said was wrong:
+
+> arXiv answered HTTP 0. It rejects malformed queries and throttles callers;
+> wait a few seconds and try one simpler query.
+
+That sentence was returned for every status. A throttled model did exactly what
+it was told: simplified the query and asked again, immediately, twice. The query
+was never the problem.
+
+Two changes. The throttle can now be **penalized**, so a refusal reaches the
+next request rather than the model's good intentions: `Retry-After` when arXiv
+sends one, otherwise 15 s doubling to a 5-minute cap, and the count resets on
+the first real answer. And `arxivFailure` answers each status with what it
+means -- 400 really is a bad query, 429 and 0 are the rate -- and tells the
+model plainly that Paperly is already holding the next call back, so it need not
+wait and must not simplify.
+
+The penalty is read *after* the interval wait inside `run`, so a penalty handed
+out while a call was queued still applies to that call.
+
+### arXiv was also being called over plain http
 
 Not the cause of anything measured, found while checking why a run reported
 `arXiv answered HTTP 0` twice. arXiv answers plain http with a 301 to the same
@@ -570,10 +598,10 @@ so every query was paying for a redirect, and a cross-scheme redirect is one
 more thing that can go wrong between Paperly and an answer inside Gecko. It is
 `https` now.
 
-Why that run got HTTP 0 is still unknown: arXiv answered 200 from this machine
-minutes later, over both schemes, twice in a row. HTTP 0 is Paperly's own code
-for "no answer at all", and the message it prints names both of the plausible
-causes -- a malformed query and throttling -- without claiming to know which.
+Why that run got HTTP 0 was unclear at the time. A later run answered it: the
+same flow got two 429s before the 0, so arXiv was refusing, and HTTP 0 -- a
+connection dropped without an answer -- is one of the ways it does that. That is
+why 0 and 429 now take the same back-off.
 
 ### A paper recorded as the wrong paper
 

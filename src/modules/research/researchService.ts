@@ -949,7 +949,7 @@ function lazyStore(): ResearchStateStore {
 async function fetchText(
   url: string,
   headers: Record<string, string> = {},
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; retryAfter?: string }> {
   try {
     const response = await Zotero.HTTP.request("GET", url, {
       headers,
@@ -957,7 +957,15 @@ async function fetchText(
       successCodes: false,
       responseType: "text",
     });
-    return { status: response.status, text: response.responseText || "" };
+    // Read only when it could matter: getResponseHeader throws on some
+    // responses, and a missing header is the normal case, not a failure.
+    let retryAfter = "";
+    try {
+      retryAfter = response.getResponseHeader?.("Retry-After") || "";
+    } catch {
+      retryAfter = "";
+    }
+    return { status: response.status, text: response.responseText || "", retryAfter };
   } catch (error) {
     // A refused connection or a timeout: 0 says "no answer at all", which the
     // tools report rather than throwing into the JSON-RPC layer.
