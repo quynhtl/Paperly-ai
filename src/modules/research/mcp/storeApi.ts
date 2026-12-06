@@ -165,7 +165,17 @@ export interface ResearchStateStore {
   getEvidence(claimId: string): Promise<EvidenceRecord[]>;
 
   /* the watching flows */
-  writeCandidates(projectId: string, runAt: number, items: CandidateInput[]): Promise<CandidateRecord[]>;
+  /**
+   * `flow` is the flow Paperly started this run for, not anything the model
+   * said: the window shows each watching flow its own newest run, and a row
+   * that could name its own flow could put itself in the wrong tab.
+   */
+  writeCandidates(
+    projectId: string,
+    runAt: number,
+    items: CandidateInput[],
+    flow: string,
+  ): Promise<CandidateRecord[]>;
   getCandidates(projectId: string, since?: number): Promise<CandidateRecord[]>;
   /**
    * Takes a paper's row out of the newest scoring run, and answers whether
@@ -260,6 +270,13 @@ export interface ResearchToolContext {
 export interface ResearchToolDependencies {
   store: ResearchStateStore;
   version: string;
+  /**
+   * Which flow Paperly started this run for, from the run id. The window shows
+   * each watching flow its own newest scoring run, and this is where that
+   * belonging is decided -- by Paperly, which started the run, rather than by
+   * the model, which could put a row in any tab it liked.
+   */
+  flowOf?(turnId: string): string | null;
   requestApproval(request: {
     turnId: string;
     projectId: string;

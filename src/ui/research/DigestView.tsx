@@ -14,6 +14,8 @@ import { researchStrings } from "./researchStrings";
 
 export interface DigestViewProps {
   entries: DigestEntry[];
+  /** Which flow's digest this is, so an empty one can name what to run. */
+  flowName: string;
   isZh: boolean;
   onFeedback: (paperId: string, kept: boolean) => void;
   onOpen: (url: string) => void;
@@ -35,13 +37,13 @@ function Bar({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function DigestView({ entries, isZh, onFeedback, onOpen }: DigestViewProps) {
+export function DigestView({ entries, flowName, isZh, onFeedback, onOpen }: DigestViewProps) {
   const strings = researchStrings(isZh);
   if (!entries.length) {
     return (
       <section className="pr-digest">
         <h2 className="pr-section-title">{strings.digest.heading}</h2>
-        <div className="pr-empty">{strings.digest.empty}</div>
+        <div className="pr-empty">{strings.digest.empty(flowName)}</div>
       </section>
     );
   }

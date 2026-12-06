@@ -13,6 +13,7 @@ import type { CliStatus } from "../agent/cli";
 import { endpointURL } from "../agent/endpoint";
 import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
+import { newestRunPerFlow } from "./digest";
 import type { CoordinatorEvent, RunTotals } from "./coordinatorStream";
 import { flowCommand } from "./researchFlags";
 import { startFlow } from "./researchRunner";
@@ -234,18 +235,22 @@ export async function loadResearchState(): Promise<void> {
   notify(true);
 }
 
-/** The latest run's candidates, each with its paper and the user's verdict. */
+/**
+ * Each watching flow's newest run, with every paper and the user's verdict.
+ *
+ * All of them, not just the flow on screen: the window switches flows without
+ * going back to the database, and three runs of a few dozen rows is nothing to
+ * hold. `newestRunPerFlow` decides which rows; the window picks its own.
+ */
 async function buildDigest(opened: ResearchStateStore, projectId: string): Promise<DigestEntry[]> {
   const candidates = await opened.getCandidates(projectId);
   if (!candidates.length) {
     return [];
   }
-  const newest = Math.max(...candidates.map((candidate) => candidate.runAt));
   const papers = new Map((await opened.getPapers(projectId)).map((paper) => [paper.id, paper]));
   const dropped = new Set(await opened.getNegativeIds(projectId));
   const kept = new Set(await opened.getPositiveIds(projectId));
-  return candidates
-    .filter((candidate) => candidate.runAt === newest)
+  return newestRunPerFlow(candidates)
     .sort((a, b) => b.score - a.score)
     .flatMap((candidate) => {
       const paper = papers.get(candidate.paperId);
@@ -496,6 +501,12 @@ function reviewFlowCommand(
 }
 
 /** Where this flow's commands run, for `log_experiment`'s trace path. */
+/** Which flow a run belongs to, for the rows it writes. */
+function flowOf(turnId: string): string | null {
+  const flow = active;
+  return flow && flow.run.id === turnId ? flow.run.flow : null;
+}
+
 function flowRunDirectory(turnId: string): string | null {
   const flow = active;
   return flow && flow.run.id === turnId ? (flow.runDirectory ?? null) : null;
@@ -888,6 +899,7 @@ export function initResearch(): void {
         currentProjectId,
         // Phase 5: the shell. `approve_tool` asks this before a command, and
         // it answers "no" until a plan has been allowed in the same flow.
+        flowOf,
         shell: { reviewCommand: reviewFlowCommand, runDirectory: flowRunDirectory, writeRunFile },
       }),
     // The scholar tools take every id and keyword explicitly, so they need no

@@ -112,6 +112,7 @@ function fakeStore(overrides = {}) {
       signal: 0,
       reason: "A reason a human can check.",
       label: "preprint",
+      flow: "daily-digest",
       runAt: 1,
     }),
     recordFeedback: record("recordFeedback", undefined),
@@ -1100,4 +1101,42 @@ test("every paper-shaped tool takes a published date", () => {
     const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === name);
     assert.ok(tool.inputSchema.properties.published, `${name} needs it`);
   }
+});
+
+/* ------------------------- which flow a scored row belongs to */
+
+test("Paperly decides which flow wrote a run, not the model", async () => {
+  const dependencies = deps();
+  dependencies.flowOf = () => "conference-sweep";
+  await call(
+    "write_candidates",
+    {
+      // A model naming a flow has nowhere to put it: there is no such argument.
+      items: [{ source: "arxiv", source_id: "2601.1", title: "A", score: 0.5, relevance: 0.5, quality: 0.5, signal: 0, reason: "r", label: "oral@ICLR 2027" }],
+    },
+    inFlow,
+    dependencies,
+  );
+  const [, , , , flow] = dependencies.store.calls.find((entry) => entry[0] === "writeCandidates");
+  assert.equal(flow, "conference-sweep");
+});
+
+test("a run with no flow behind it writes rows that belong to no tab", async () => {
+  // An endpoint call outside a flow: the row is still worth keeping for dedup,
+  // and still must not claim a flow it did not come from.
+  const dependencies = deps();
+  await call(
+    "write_candidates",
+    { items: [{ source: "arxiv", source_id: "2601.1", title: "A", score: 0.5, relevance: 0.5, quality: 0.5, signal: 0, reason: "r", label: "preprint" }] },
+    { turnId: null, projectId: "p1" },
+    dependencies,
+  );
+  const [, , , , flow] = dependencies.store.calls.find((entry) => entry[0] === "writeCandidates");
+  assert.equal(flow, "");
+});
+
+test("write_candidates takes no flow argument at all", () => {
+  const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === "write_candidates");
+  assert.equal(tool.inputSchema.properties.flow, undefined);
+  assert.equal(tool.inputSchema.additionalProperties, false);
 });

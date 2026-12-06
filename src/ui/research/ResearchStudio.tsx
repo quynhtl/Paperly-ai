@@ -240,7 +240,11 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
           flow === "weekly-citations" ||
           flow === "conference-sweep" ? (
             <DigestView
-              entries={snapshot.digest}
+              // This flow's own newest run. The three watching flows used to
+              // share one list -- whichever of them had run last -- so two of
+              // them were always showing a third one's answer.
+              entries={snapshot.digest.filter((entry) => entry.candidate.flow === flow)}
+              flowName={strings.flows[flow]}
               isZh={isZh}
               onFeedback={recordDigestFeedback}
               onOpen={(url) => Zotero.launchURL(url)}

@@ -1751,7 +1751,9 @@ async function run(
       const id = project();
       const items = candidateList(args.items);
       const runAt = optionalNumber(args, "run_at") ?? Date.now();
-      const written = await store.writeCandidates(id, runAt, items);
+      // Paperly's answer, not the model's: see ResearchToolDependencies.flowOf.
+      const flow = (context.turnId && deps.flowOf?.(context.turnId)) || "";
+      const written = await store.writeCandidates(id, runAt, items, flow);
       return listResult(
         `Wrote ${written.length} scored paper(s) for project ${id}:`,
         written.map((entry, index) => `${entry.paperId} score ${entry.score} — ${cap(items[index]?.paper.title ?? "", 160)}`),

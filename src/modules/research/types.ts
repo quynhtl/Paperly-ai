@@ -164,6 +164,15 @@ export interface CandidateRecord {
   reason: string;
   /** "preprint", "accepted@ICLR 2027", "oral@NeurIPS 2026"… */
   label: string;
+  /**
+   * The flow whose run wrote this row: "daily-digest", "weekly-citations",
+   * "conference-sweep". Empty on a row written before Paperly recorded it,
+   * which is why the window can only show it under no flow at all.
+   *
+   * Paperly fills this from the run it started, not from anything the model
+   * says, so a row cannot claim to come from a flow that did not write it.
+   */
+  flow: string;
   runAt: number;
 }
 

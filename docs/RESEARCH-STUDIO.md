@@ -626,6 +626,40 @@ is what tells that one harmless failure (`duplicate column name`) from a real
 one. Checked on the dev profile against 80 papers and 76 candidates: the column
 appeared, every row survived, and a second start came up clean.
 
+### Three flows showing each other's answers
+
+Daily digest, Weekly citations and Conference sweep look for different things --
+what appeared since yesterday, who cited the project's core papers and what they
+said about them, what one venue accepted this season. They write different
+things too: the weekly flow opens a claim for every contradiction, the sweep
+groups the venue into themes and names the ones the library does not cover.
+
+They were all drawing one list. `buildDigest` took `runAt === max(runAt)` across
+the whole project, and `candidates` had no column saying which flow had written
+a row, so whichever flow ran last owned all three tabs. Two of them were always
+showing a third one's answer, and nothing on screen said so. The user found it
+by reading the same papers under three headings.
+
+Rows now carry `flow`, and each tab shows the newest run of its own flow.
+
+Two things are deliberate:
+
+**Paperly fills `flow`, not the model.** `write_candidates` has no `flow`
+argument and `additionalProperties` is false; the value comes from
+`flowOf(turnId)`, which asks the run Paperly itself started. A row that could
+name its own flow could put itself in any tab.
+
+**`get_candidates` is not filtered.** It is what a scout reads to find out which
+papers it has already judged, and a paper judged by the weekly flow is still
+judged. Only the window cares who wrote a row; dedup never should.
+
+A row with no flow -- written before any of this -- is shown under no flow at
+all. Putting it under one would be a guess, and a guess here reads exactly like
+a fact. On the dev profile that is all 84 rows: every tab came up empty after
+the migration, which is honest and does look abrupt. They are still in the
+state, so nothing stops being deduplicated against, and the next run of each
+flow fills its own tab.
+
 ### The coordinator reported on a window it cannot see
 
 Its report ended: "the window still shows all 13 new rows, plus the 29 from this

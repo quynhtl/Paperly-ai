@@ -62,7 +62,8 @@ export interface ResearchStrings {
   /* digest */
   digest: {
     heading: string;
-    empty: string;
+    /** Named per flow: each one now shows only its own newest run. */
+    empty(flowName: string): string;
     keep: string;
     drop: string;
     kept: string;
@@ -166,7 +167,7 @@ const en: ResearchStrings = {
   },
   digest: {
     heading: "Digest",
-    empty: "Nothing scored yet. Run the daily digest.",
+    empty: (flowName: string) => `Nothing scored yet. Run ${flowName.toLowerCase()}.`,
     keep: "Keep",
     drop: "Not for me",
     kept: "Kept",
@@ -241,7 +242,7 @@ const zh: ResearchStrings = {
   digest: {
     ...en.digest,
     heading: "摘要",
-    empty: "还没有评分。请运行每日摘要。",
+    empty: (flowName: string) => `还没有评分。请运行${flowName}。`,
     keep: "保留",
     drop: "不适合我",
     kept: "已保留",

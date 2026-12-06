@@ -204,3 +204,13 @@ test("every migration is one SQLite can be asked to run twice", () => {
     assert.match(statement, /^ALTER TABLE \w+ ADD COLUMN /, statement);
   }
 });
+
+test("the flow column is declared in both places too", () => {
+  const candidates = RESEARCH_SCHEMA.find((statement) =>
+    /CREATE TABLE IF NOT EXISTS candidates/.test(statement),
+  );
+  assert.match(candidates, /flow TEXT NOT NULL DEFAULT ''/);
+  assert.ok(
+    RESEARCH_MIGRATIONS.some((statement) => /ALTER TABLE candidates ADD COLUMN flow/.test(statement)),
+  );
+});

@@ -75,6 +75,9 @@ export const RESEARCH_MIGRATIONS: string[] = [
   // The date a paper was published, as the source gave it. Before this, a
   // digest could only say the year.
   `ALTER TABLE papers ADD COLUMN published TEXT NOT NULL DEFAULT ''`,
+  // Which flow's run scored this paper. Before this, every watching flow drew
+  // the same newest run, whichever one had written it.
+  `ALTER TABLE candidates ADD COLUMN flow TEXT NOT NULL DEFAULT ''`,
 ];
 
 export function alreadyApplied(message: string): boolean {
@@ -202,6 +205,7 @@ export const RESEARCH_SCHEMA: string[] = [
     signal REAL NOT NULL,
     reason TEXT NOT NULL,
     label TEXT NOT NULL,
+    flow TEXT NOT NULL DEFAULT '',
     run_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS candidates_run ON candidates (project_id, run_at)`,
@@ -525,6 +529,7 @@ function candidateFrom(row: Row): CandidateRecord {
     signal: Number(row.signal) || 0,
     reason: String(row.reason ?? ""),
     label: String(row.label ?? ""),
+    flow: String(row.flow ?? ""),
     runAt: Number(row.run_at) || 0,
   };
 }
@@ -925,7 +930,12 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
 
     /* --------------------------------------------------- watching flows */
 
-    async writeCandidates(projectId: string, runAt: number, items: CandidateInput[]): Promise<CandidateRecord[]> {
+    async writeCandidates(
+      projectId: string,
+      runAt: number,
+      items: CandidateInput[],
+      flow: string,
+    ): Promise<CandidateRecord[]> {
       const written: CandidateRecord[] = [];
       for (const item of items) {
         const paper = await upsertPaper(projectId, item.paper);
@@ -939,11 +949,12 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
           signal: item.signal,
           reason: item.reason,
           label: item.label,
+          flow,
           runAt,
         };
         await run(
-          `INSERT INTO candidates (id, project_id, paper_id, score, relevance, quality, signal, reason, label, run_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO candidates (id, project_id, paper_id, score, relevance, quality, signal, reason, label, flow, run_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
           [
             record.id,
             projectId,
@@ -954,6 +965,7 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
             record.signal,
             record.reason,
             record.label,
+            flow,
             runAt,
           ],
         );
@@ -962,6 +974,12 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       return written;
     },
 
+    /**
+     * Every scored row, newest run first. No flow filter here on purpose: this
+     * is what a scout reads to find out which papers it has already judged, and
+     * a paper judged by the weekly flow is still judged. Only the window cares
+     * which flow wrote a row.
+     */
     async getCandidates(projectId: string, since?: number): Promise<CandidateRecord[]> {
       const sql = `SELECT * FROM candidates WHERE project_id=?${since ? " AND run_at>=?" : ""} ORDER BY run_at DESC, score DESC`;
       const params = since ? [projectId, since] : [projectId];
