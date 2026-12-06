@@ -642,11 +642,14 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     title: "Read ideas",
     description:
       "The project's ideas with their ids and status, optionally only those with one status. Read before proposing: an " +
-      "idea already here, and especially one already dead, must not be proposed again.",
+      "idea already here, and especially one already dead, must not be proposed again. The list shortens each idea to " +
+      "keep a long project readable, so pass idea_id to read one idea exactly as it was written -- do that before " +
+      "planning or experimenting on it, and never infer the end of a sentence the list cut off.",
     inputSchema: {
       type: "object",
       properties: {
         project_id: PROJECT_ID,
+        idea_id: { type: "string", description: "One idea, returned whole instead of the shortened list." },
         status: { type: "string", enum: IDEA_STATUS_NAMES, description: "Only ideas with this status." },
       },
       additionalProperties: false,
@@ -1508,6 +1511,22 @@ async function run(
       const id = project();
       const status = args.status === undefined || args.status === null ? undefined : oneOf(args.status, IDEA_STATUS_NAMES, "status");
       const ideas = await store.getIdeas(id, status);
+      const wantedIdea = optionalText(args, "idea_id");
+      if (wantedIdea) {
+        // One idea, whole, for the same reason get_experiments does it: the
+        // list caps each entry at 300 characters, and an idea that says what
+        // to hold fixed runs past that. Measured: the planner was handed an
+        // idea cut off mid-sentence, guessed the rest, and put the guess on
+        // the user's approval card as an assumption to check.
+        const found = ideas.find((entry) => entry.id === wantedIdea);
+        if (!found) {
+          return {
+            text: `There is no idea ${wantedIdea} in this project. get_ideas with no id lists the ones there are.`,
+            isError: true,
+          };
+        }
+        return { text: `${found.id} [${found.status}]\n${brief(found.text, PLAN_LIMIT)}` };
+      }
       return listResult(
         `${ideas.length} idea(s)${status ? ` (${status})` : ""}:`,
         ideas.map((entry) => `${entry.id} [${entry.status}] ${cap(entry.text, 300)}`),
@@ -1609,9 +1628,15 @@ async function run(
     case "log_experiment": {
       const experimentId = requiredText(args, "experiment_id");
       const status = args.status === undefined || args.status === null ? undefined : oneOf(args.status, EXPERIMENT_STATUS_NAMES, "status");
+      // The runner knows where it ran and still left this empty, so the state
+      // pointed at nothing. Default it to the flow's own run directory: that
+      // folder holds the script and whatever the run wrote, which is what
+      // anyone following the trace is looking for.
+      const tracePath =
+        optionalText(args, "trace_path") ?? deps.shell?.runDirectory(context.turnId ?? "") ?? undefined;
       await deps.store.logExperiment(experimentId, {
         metric: args.metric === undefined || args.metric === null ? undefined : asRecord(args.metric, "metric"),
-        tracePath: optionalText(args, "trace_path"),
+        tracePath,
         status,
       });
       return { text: `Experiment ${experimentId} updated${status ? ` (${status})` : ""}.` };

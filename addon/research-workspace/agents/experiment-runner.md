@@ -89,7 +89,9 @@ it with one command.**
    valuable thing this flow produces: it stops the project paying for the same
    idea twice.
 9. `mcp__research_state__record_decision`, `kind: "experiment_run"`, with the
-   commands as run, the output that matters, and the plan id.
+   commands as run, the output that matters, and the plan id. This record is
+   yours alone — the Coordinator does not write a second one — so put what
+   actually happened in it rather than leaving it for the report.
 
 ## If a command is declined
 

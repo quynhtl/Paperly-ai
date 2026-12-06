@@ -514,6 +514,26 @@ doing, because the obvious alternative is also broken:
 
 `readTemplate` now uses `fetch`.
 
+### Three smaller things that run found
+
+- **An idea was handed over cut off.** `get_ideas` caps each entry at 300
+  characters to keep a long project readable, and the planner read its idea
+  from that list. It was cut at "fewer distinct …", guessed how the sentence
+  ended, and put the guess on the user's approval card as an assumption for
+  them to check. `get_ideas` now takes `idea_id` and returns one idea whole
+  under `PLAN_LIMIT`, exactly as `get_experiments` does for a plan, and the
+  planner is told to use it and to stop rather than guess if what arrives still
+  ends mid-sentence.
+- **The run was recorded twice.** `commands/experiment.md` listed the
+  `experiment_run` decision among the Coordinator's writes while
+  `agents/experiment-runner.md` told the runner to write it too, so the project
+  ended with two accounts of one run and no way to tell which to read. The
+  runner owns it: it ran the commands. The flow file now says so.
+- **An experiment's trace pointed nowhere.** The runner knows its run
+  directory and still left `trace_path` empty. `log_experiment` now defaults it
+  to the flow's own run directory, which is where the script and whatever the
+  run wrote actually are. An explicit path still wins.
+
 ### Driving the window from inside the app
 
 The window's contents are React in Gecko. Gecko does not expose them to macOS

@@ -680,3 +680,69 @@ test("write_run_file fails as text when there is nowhere to write", async () => 
   const noShell = await call("write_run_file", { name: "a.py", contents: "x" }, inFlow, deps());
   assert.equal(noShell.isError, true);
 });
+
+/* --------------------------------- what a long idea and a trace cost us */
+
+test("one idea is read whole, because a plan is written from it", async () => {
+  // Measured in the app: the list caps an idea at 300 characters,
+  // experiment-planner was handed one cut off at "fewer distinct ...", guessed
+  // how the sentence ended, and put the guess on the user's approval card as
+  // an assumption for them to check. The user should not have to proof-read a
+  // truncation.
+  const text =
+    "At a fixed total indexed-token budget, overlap does not beat non-overlapping chunks. " +
+    "x".repeat(4000) +
+    " Falsifier: some overlap beats 0% by at least +0.02 recall@5 in all five seeds.";
+  const store = fakeStore({
+    getIdeas: () =>
+      Promise.resolve([
+        { id: "idea_1", projectId: "p1", text, status: "chosen" },
+        { id: "idea_2", projectId: "p1", text: "another", status: "proposed" },
+      ]),
+  });
+
+  const whole = await call("get_ideas", { idea_id: "idea_1" }, inFlow, deps({ store }));
+  assert.equal(whole.isError, undefined);
+  assert.ok(whole.text.includes("Falsifier:"), "the falsifier is the point of reading it whole");
+  assert.ok(whole.text.includes("x".repeat(3000)), "and the body arrives, not a summary");
+  assert.ok(!whole.text.includes("idea_2"), "one idea means one");
+
+  const listed = await call("get_ideas", {}, inFlow, deps({ store }));
+  assert.ok(listed.text.includes("idea_2"), "the list still lists them all");
+  assert.ok(listed.text.length <= 4000, "and stays short enough to read");
+
+  const missing = await call("get_ideas", { idea_id: "idea_9" }, inFlow, deps({ store }));
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /idea_9/);
+});
+
+test("an experiment's trace points at the run directory when nobody names one", async () => {
+  // The runner knows where it ran and still left trace_path empty, so the
+  // state pointed at nothing and the artefacts were unfindable from it.
+  const dependencies = shellDeps();
+  dependencies.shell.runDirectory = (turnId) => (turnId === "turn-1" ? RUN_DIR : null);
+
+  await call("log_experiment", { experiment_id: "exp_1", status: "failed" }, inFlow, dependencies);
+  const [, , patch] = dependencies.store.calls.find((entry) => entry[0] === "logExperiment");
+  assert.equal(patch.tracePath, RUN_DIR);
+
+  // An explicit path still wins: the runner may have written the trace itself.
+  const named = shellDeps();
+  named.shell.runDirectory = () => RUN_DIR;
+  await call(
+    "log_experiment",
+    { experiment_id: "exp_1", trace_path: `${RUN_DIR}/results.json` },
+    inFlow,
+    named,
+  );
+  const [, , explicit] = named.store.calls.find((entry) => entry[0] === "logExperiment");
+  assert.equal(explicit.tracePath, `${RUN_DIR}/results.json`);
+});
+
+test("outside a flow the trace is left empty rather than pointed somewhere wrong", async () => {
+  const dependencies = shellDeps();
+  dependencies.shell.runDirectory = () => null;
+  await call("log_experiment", { experiment_id: "exp_1" }, inFlow, dependencies);
+  const [, , patch] = dependencies.store.calls.find((entry) => entry[0] === "logExperiment");
+  assert.equal(patch.tracePath, undefined);
+});

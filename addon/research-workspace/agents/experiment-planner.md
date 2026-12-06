@@ -13,9 +13,12 @@ experiment you would run with a cluster. One run, one question.
 
 1. `mcp__research_state__get_project` — the question and `budget`. The plan has
    to fit a user's own machine unless you say otherwise out loud.
-2. `mcp__research_state__get_ideas` — the idea you were given, in full: its
-   mechanism, its test, and its falsifier. The falsifier is the experiment's
-   target.
+2. `mcp__research_state__get_ideas` **with `idea_id`** — the idea you were
+   given, whole: its mechanism, its test, and its falsifier. The falsifier is
+   the experiment's target. Without the id you get the shortened list, and an
+   idea that says what to hold fixed runs past the cut. If what you read still
+   ends mid-sentence, **say so and stop**; do not guess the rest and do not put
+   the guess on the user's card as an assumption for them to check.
 3. `mcp__research_state__get_keynotes` — how the papers in the corpus ran the
    comparable experiment: their datasets, their baselines, their metrics, their
    sample sizes. Match them where you can, so the result is comparable.

@@ -256,6 +256,13 @@ export interface ResearchToolDependencies {
       runDirectory: string | null;
     };
     /**
+     * Where this flow's commands run, or null before a plan was approved.
+     * `log_experiment` uses it so an experiment's trace can be found again:
+     * the runner knows the path, but it was leaving the field empty and the
+     * state then pointed at nothing.
+     */
+    runDirectory(turnId: string): string | null;
+    /**
      * Writes one file into the flow's run directory. Needs no approval: the
      * run directory only exists once a plan was allowed, and a file there does
      * nothing until a command runs it -- and that command is a card.

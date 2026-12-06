@@ -495,6 +495,12 @@ function reviewFlowCommand(
   return { ...review, runDirectory: flow.runDirectory };
 }
 
+/** Where this flow's commands run, for `log_experiment`'s trace path. */
+function flowRunDirectory(turnId: string): string | null {
+  const flow = active;
+  return flow && flow.run.id === turnId ? (flow.runDirectory ?? null) : null;
+}
+
 /**
  * Writes one file into the flow's run directory, for `write_run_file`. The
  * shell cannot create a file -- no file tools, one line per command -- so this
@@ -878,7 +884,7 @@ export function initResearch(): void {
         currentProjectId,
         // Phase 5: the shell. `approve_tool` asks this before a command, and
         // it answers "no" until a plan has been allowed in the same flow.
-        shell: { reviewCommand: reviewFlowCommand, writeRunFile },
+        shell: { reviewCommand: reviewFlowCommand, runDirectory: flowRunDirectory, writeRunFile },
       }),
     // The scholar tools take every id and keyword explicitly, so they need no
     // flow or project context: one set of dependencies serves every call, and

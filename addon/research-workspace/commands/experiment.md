@@ -92,9 +92,15 @@ dead end is missing gets proposed again next month.
 
 ## Writes
 
-The plan under `record_decision` (`kind: "experiment_plan"`), the run under
-`log_experiment` and `record_decision` (`kind: "experiment_run"`), a
-`put_dead_end` if the falsifier fired, `set_last_run`.
+Yours: the plan under `record_decision` (`kind: "experiment_plan"`), and
+`set_last_run`.
+
+`experiment-runner` writes the run itself: `log_experiment`, the
+`record_decision` with `kind: "experiment_run"`, and the `put_dead_end` if the
+falsifier fired. **Do not write any of those a second time.** It ran the
+commands and you did not, so its record is the one with the facts in it; a
+second one from you leaves the project holding two accounts of one run, and the
+next flow cannot tell which to believe.
 
 ## Report
 
