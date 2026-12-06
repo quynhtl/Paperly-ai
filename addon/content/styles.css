@@ -1948,6 +1948,20 @@
   padding: 14px 18px 18px;
   overflow-y: auto;
 }
+/* Every section in the scrolling column keeps its own height.
+   A flex item's automatic minimum size is what normally stops it being
+   squeezed below its content, and `.pr-run` turned that off with
+   `min-height: 0`. Once a digest filled the pane, `.pr-main` ran out of room,
+   shrank `.pr-run` to a box shorter than its stages, and the stage text --
+   which overflows visibly -- painted straight over the paper cards below it.
+   Two readable layers on top of each other, and no scrollbar growth, because
+   from the column's point of view everything fitted.
+
+   The column scrolls; its children do not negotiate for space. */
+.paperly-research .pr-main > * {
+  flex: 0 0 auto;
+  min-height: auto;
+}
 .paperly-research .pr-main::-webkit-scrollbar {
   width: 10px;
 }
@@ -2015,8 +2029,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 1 1 auto;
-  min-height: 0;
 }
 .paperly-research .pr-run-title {
   margin: 0;

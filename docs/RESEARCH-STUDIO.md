@@ -441,6 +441,39 @@ and it survived every check so far. The window was opened, the endpoints were
 called, the tools were listed, a flow was run from a project created through
 the MCP tools -- and no test and no check ever typed into the form.
 
+### Two readable layers on top of each other
+
+The first daily digest with real results drew the run and the digest in the
+same space: the stage text, the notices and the coordinator's summary painted
+straight across the paper cards, both legible, neither usable.
+
+Nothing is positioned absolutely, and the markup is a plain column. The cause
+is one declaration. `.pr-main` is a scrolling flex column; `.pr-run` carried
+`flex: 1 1 auto; min-height: 0`. A flex item's automatic minimum size is what
+normally keeps it from being squeezed below its own content -- `min-height: 0`
+turns that off. So once the digest made the column's children taller than the
+pane, flex did not overflow and scroll: it *shrank* `.pr-run` to a box shorter
+than its stages. Overflow on that box is visible, so the stages kept painting
+at full height, over whatever the column had laid out beneath them. From the
+column's point of view everything fitted, which is why the scrollbar gave no
+sign.
+
+`.pr-run` no longer asks for space, and the rule that fixes the class of bug
+rather than the one case is:
+
+```css
+.paperly-research .pr-main > * { flex: 0 0 auto; min-height: auto; }
+```
+
+The column scrolls; its children do not negotiate for space. The `min-height: 0`
+declarations that remain are on the scroll chain itself -- the root,
+`.paperly-research`, `.pr-body`, `.pr-side`, `.pr-main` -- where they are
+required, because a flex item that cannot shrink cannot scroll.
+
+This needed a digest long enough to overflow the pane. Every check before it
+ran against a short flow, where the column had room and the missing minimum
+never came up.
+
 ### A notice that read as a warning and said nothing
 
 Claude Code emits a `rate_limit_event` on nearly every turn, and almost always
