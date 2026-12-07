@@ -831,6 +831,42 @@ Every step below is something that used to look fine and do nothing.
    above the list; a row that quietly goes back to offering the button is the
    bug.
 
+#### All papers, as folders
+
+1. **It opens shut.** All papers shows one folder per project that has scored
+   anything -- *every* project, not the one in the header -- each with
+   `N papers · N kept` and the date of its newest run. No paper rows are
+   visible until a folder is opened, and the count beside the tab in the rail
+   is the total across projects.
+2. **Two levels.** Open a project: its days appear, newest first, each a full
+   date ("6 December 2026"), with the project's own
+   **Add N kept papers to My Library** above them. Open a day: the paper cards,
+   unchanged, highest score first.
+3. **The motion.** A folder eases open and settles rather than snapping; the
+   chevron turns with it. Click it shut again **while it is still opening**: it
+   turns round from where it is, carrying its speed, with no jump. With
+   *Reduce motion* on in System Settings, it opens and closes instantly, which
+   is also correct.
+4. **A search opens what it finds.** With every folder shut, type a word that
+   matches one paper: the project and day that hold it open themselves and
+   every other folder disappears. Clear the box: the tree is shut again.
+   Same with the Kept / Not for me / Undecided chips.
+5. **A verdict goes to the row's own project.** With project *A* chosen in the
+   header, open project *B*'s folder and press **Keep** on one of its rows.
+   The row says Kept; in `state.sqlite`,
+   `SELECT project_id FROM feedback WHERE paper_id = …` is **B**. Writing it
+   against the header's project is the bug this step exists for.
+6. **Each project files into its own collection.** Press **Add to My Library**
+   on a row in project *B*: the card must read
+   `Research Studio / B`, never `Research Studio / A`. The folder's own
+   batch button counts only that project's kept papers.
+7. **A closed folder costs nothing.** With everything shut, the window holds no
+   paper cards at all (in the Browser Console,
+   `document.querySelectorAll(".pr-paper").length` is 0). Open one day: it is
+   that day's count, not the whole corpus.
+8. **A row with no recorded run time** gathers under *Date not recorded*, at
+   the bottom of its project, rather than under a guessed date.
+
 #### The window's layout, and finding a paper again
 
 1. The header has two rows: the title, then **Project** with the select, the

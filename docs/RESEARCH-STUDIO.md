@@ -1703,6 +1703,77 @@ Which papers an explicit ask may file is `entriesToFile`: the ids named, minus
 anything already in the collection (never filed twice) and anything marked "not
 for me" (the button is not there, and the id alone must not get round it).
 
+### A list of a hundred and twenty-five, in folders
+
+All papers was one flat list of the chosen project's corpus. That was right
+while it was small. At a hundred and twenty-five rows, "what came in on the
+sixth" and "what is in the other project" are both questions it answers by
+scrolling, and the second one it cannot answer at all: the list was one
+project's, and the only way to the next was the select in the header.
+
+**Project, then day, then the paper.** The user asked for folders and named
+both levels. `corpusTree.ts` is the whole of the grouping and the order, pure,
+so a test holds it still:
+
+- **Every project, not the chosen one.** This is now the one view in the studio
+  that ignores the header's select. The select says what the flows run on; this
+  says what has been collected, and those are different questions. The tab's
+  count is the total across projects.
+- **A day, not a run.** Two flows that ran the same morning are one morning to
+  the person reading. A folder per run would make three folders out of one
+  day's work; the flow a row came from is still written on the row.
+- **The day is local.** A run at eleven at night belongs to that night,
+  whatever UTC calls it. A row with no recorded `run_at` -- those predate
+  Paperly recording one -- gets its own folder at the bottom rather than a
+  guessed date.
+- **The date is written out in full**, never "Today": a heading that means
+  something different tomorrow is not a record of when a run happened.
+- Projects are ordered by their newest run, not by name: the project that ran
+  this morning is the one being watched.
+
+**Everything shut to start with**, which the user chose over opening the newest
+folder. What the view shows first is then the shape of the work -- four
+projects, a dozen days, with counts -- rather than the first screenful of a
+list. Open folders are remembered while the window is up and forgotten when it
+closes, like the search.
+
+**A search opens what it finds.** With folders shut by default, a query that
+left them shut would look like a query that found nothing, so while a search or
+a verdict filter is narrowing, every folder still standing is open and the ones
+with no match are gone entirely. Clearing the box shuts them again.
+
+**A closed folder holds nothing.** `Folder.tsx` renders its children only while
+it is open or moving. Four closed projects would otherwise cost five hundred
+paper cards in the document to show six lines of headings -- and the first
+version of this did exactly that, for one frame, because the spring ran on
+first render too.
+
+**The motion is a spring, not a transition** (`spring.ts`): stiffness 300,
+damping 32, integrated in fixed slices of 1/120s so the same folder opens the
+same way on a 60Hz screen and a 144Hz one, and so a frame a hidden window
+hands back half a second late cannot throw it open past its own height. Closing
+a folder half way through its opening carries the speed it already had into the
+other direction, which a timing curve cannot do. `prefers-reduced-motion` gets
+the two states and nothing between them.
+
+**What the folders cost elsewhere.** Three things had to follow the rows into
+their own projects, and all three were wrong before:
+
+- **A verdict is written against the row's project.** Keep, Not for me and Undo
+  used `currentProjectId()`. With every project on screen that writes the
+  verdict into whichever project the header happens to name -- the row keeps
+  its old verdict and a project the user is not looking at gains one.
+  `projectOf` reads it off the row; `papers.id` is the state's primary key and
+  names exactly one project.
+- **Each project files into its own collection.** `fileKeptToLibrary` takes the
+  project from its caller now, and the card names
+  `Research Studio / <that project>`. The batch button moved inside the project
+  folder for the same reason: there is no "add every kept paper" that spans
+  projects, because there is no one collection it would mean.
+- **The state is read for every project**, not just the chosen one, and the
+  library links are reconciled per project -- otherwise a marker in a closed
+  folder would be whatever it was when the paper was filed.
+
 ## TODO
 
 Phases 0–7 are built. What is left:

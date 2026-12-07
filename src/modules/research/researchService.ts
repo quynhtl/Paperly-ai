@@ -418,8 +418,19 @@ export async function loadResearchState(): Promise<void> {
       watch = await opened.getWatchProfile(projectId);
       const built = await buildDigest(opened, projectId);
       digest = built.digest;
-      corpus = built.corpus;
       runs = built.runs;
+      // All papers is the one view that is not about the chosen project: it
+      // is the folder tree over every project, so every project's rows are
+      // read. The others are small next to the one being worked on, and the
+      // alternative -- reading them when a folder is opened -- would mean the
+      // counts on a closed folder were guesses.
+      corpus = built.corpus;
+      for (const project of projects) {
+        if (project.id === projectId) {
+          continue;
+        }
+        corpus = corpus.concat((await buildDigest(opened, project.id)).corpus);
+      }
     } else {
       watch = null;
       digest = [];
@@ -1448,13 +1459,31 @@ export function stopResearchFlow(): void {
 /* --------------------------------------------------------------- digest */
 
 /**
+ * The project a paper belongs to -- its own, not the one on screen.
+ *
+ * All papers draws every project's rows now, so a verdict pressed there is as
+ * likely to be about another project as about the chosen one, and writing it
+ * against `currentProjectId()` would record it in the wrong project: the row
+ * would keep its old verdict and a project the user was not looking at would
+ * gain one. A paper id is the state's primary key and names exactly one
+ * project, so the row itself is the answer. The chosen project is the
+ * fallback, for a paper the window has not read.
+ */
+function projectOf(paperId: string): string | null {
+  const row =
+    corpus.find((entry) => entry.paper.id === paperId) ??
+    digest.find((entry) => entry.paper.id === paperId);
+  return row?.candidate.projectId || currentProjectId();
+}
+
+/**
  * Keep or drop, from the digest. A drop is written straight into the state --
  * it is the state's own data and reaches nothing outside it -- and becomes a
  * negative example for the next recommendation. A keep is also recorded, but
  * adding the paper to the user's library is a separate, approved step.
  */
 export async function recordDigestFeedback(paperId: string, kept: boolean): Promise<void> {
-  const projectId = currentProjectId();
+  const projectId = projectOf(paperId);
   if (!projectId) {
     return;
   }
@@ -1480,27 +1509,39 @@ export async function recordDigestFeedback(paperId: string, kept: boolean): Prom
  * collection, two tags and one note. Nothing is removed, now or when the user
  * later says "not for me".
  *
- * Two ways in, one path. With no argument it files every kept paper that is
- * not in the collection, which is the All papers button. With `paperIds` it
- * files exactly those, which is the button on a row -- the user named the
- * paper, so the verdict filter does not apply to it, and an undecided paper
- * filed this way is recorded as kept, because the item it becomes carries the
- * `Paperly: kept` tag and a note headed *Why Research Studio kept this*, and
- * those have to be true. The card says so before anything is written.
+ * Two ways in, one path. Without `paperIds` it files every kept paper of that
+ * project that is not in the collection, which is the button on the project's
+ * folder. With `paperIds` it files exactly those, which is the button on a row
+ * -- the user named the paper, so the verdict filter does not apply to it, and
+ * an undecided paper filed this way is recorded as kept, because the item it
+ * becomes carries the `Paperly: kept` tag and a note headed *Why Research
+ * Studio kept this*, and those have to be true. The card says so before
+ * anything is written.
+ *
+ * **The project is named by the caller, not read off the screen.** All papers
+ * shows every project at once, and each one files into its own collection; a
+ * row in one folder must not be written into the collection of whichever
+ * project the header happens to have selected.
  *
  * `addedToLibrary` is what stops the second click adding a second copy, and it
  * is written per paper as each one lands, so a batch that fails half way
  * through does not re-file the half that worked.
  */
-export async function fileKeptToLibrary(paperIds?: string[]): Promise<void> {
-  const projectId = currentProjectId();
+export async function fileKeptToLibrary(request: {
+  projectId: string;
+  paperIds?: string[];
+}): Promise<void> {
+  const { projectId, paperIds } = request;
   const project = projects.find((entry) => entry.id === projectId);
   // One filing at a time. Both buttons are disabled while one runs, but the
   // check lives here too: the guard that matters is the one next to the write.
   if (!projectId || !project || filing.busy) {
     return;
   }
-  const waiting = paperIds ? entriesToFile(corpus, paperIds) : papersToFile(corpus);
+  // Only this project's rows, whichever button was pressed: `paperIds` comes
+  // from a folder the user opened, but the filter is what makes it true.
+  const mine = corpus.filter((entry) => entry.candidate.projectId === projectId);
+  const waiting = paperIds ? entriesToFile(mine, paperIds) : papersToFile(mine);
   if (!waiting.length) {
     return;
   }
@@ -1597,7 +1638,7 @@ const FLOW_LABELS: Record<FlowId, string> = {
  * The card says so.
  */
 export async function clearDigestFeedback(paperId: string): Promise<void> {
-  const projectId = currentProjectId();
+  const projectId = projectOf(paperId);
   if (!projectId) {
     return;
   }

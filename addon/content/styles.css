@@ -2735,3 +2735,127 @@
 #zotero-collections-pane[collapsed] #zotero-webai-research-toolbarbutton {
   visibility: hidden;
 }
+
+/* ---- All papers as folders: a project, and the days inside it ----
+
+   Everything shut until asked for, so the first thing the view shows is the
+   shape of the work -- four projects, a dozen days -- rather than the first
+   screenful of a hundred and twenty-five cards. The motion is a spring driven
+   from Folder.tsx; nothing here animates, because a transition and a spring
+   on the same property fight each other. */
+
+.paperly-research .pr-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.paperly-research .pr-folder-list--root {
+  gap: 6px;
+}
+
+.paperly-research .pr-folder-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pr-text);
+  text-align: left;
+}
+.paperly-research .pr-folder-head:hover {
+  background: var(--pr-hover);
+}
+.paperly-research .pr-folder-head:active {
+  background: var(--pr-active);
+}
+
+/* The chevron is turned by the same spring value that opens the body, so the
+   two cannot disagree about how far open the folder is. */
+.paperly-research .pr-folder-chevron {
+  flex: none;
+  align-self: center;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-folder-head:hover .pr-folder-chevron {
+  color: var(--pr-text);
+}
+
+.paperly-research .pr-folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paperly-research .pr-folder-meta {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.paperly-research .pr-folder-when {
+  opacity: 0.75;
+}
+
+/* A project reads as a heading; a day inside it is quieter, and indented
+   under a rail so the nesting is visible with every folder shut. */
+.paperly-research .pr-folder--project > .pr-folder-head {
+  border-color: var(--pr-border);
+  background: var(--pr-panel);
+  font-size: 13px;
+  font-weight: 650;
+}
+.paperly-research .pr-folder--project.pr-folder--open > .pr-folder-head {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-color: var(--pr-accent);
+}
+.paperly-research .pr-folder--project > .pr-folder-body {
+  margin: 0 0 2px;
+  border: 1px solid var(--pr-border);
+  border-top: 0;
+  border-radius: 0 0 9px 9px;
+}
+.paperly-research .pr-folder--project.pr-folder--open > .pr-folder-body {
+  border-color: var(--pr-accent);
+}
+.paperly-research .pr-folder--project > .pr-folder-body > .pr-folder-inner {
+  padding: 8px 10px 10px 22px;
+}
+
+.paperly-research .pr-folder--day > .pr-folder-head {
+  font-size: 12px;
+  font-weight: 600;
+}
+.paperly-research .pr-folder--day > .pr-folder-body > .pr-folder-inner {
+  padding: 6px 0 8px 18px;
+}
+/* The rail: it runs down the open day's contents, so a card belongs to the
+   day above it even when the heading has scrolled away. */
+.paperly-research .pr-folder--day > .pr-folder-body {
+  border-left: 1px solid var(--pr-border);
+  margin-left: 14px;
+}
+
+/* The project's name stays put while its own days scroll past, which is the
+   whole reason the tree is easier to follow than the list was. */
+.paperly-research .pr-folder--project > .pr-folder-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.paperly-research .pr-folder--day > .pr-folder-head {
+  position: sticky;
+  top: 34px;
+  z-index: 1;
+  background: var(--pr-bg);
+}

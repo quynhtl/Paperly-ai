@@ -91,9 +91,17 @@ export interface ResearchStrings {
   /* all papers */
   corpus: {
     tab: string;
-    /** "All papers in Agent gaps" -- which project's list this is. */
-    heading(project: string): string;
+    /** "All papers" -- every project's, which is why no project is named. */
+    heading: string;
     empty: string;
+    /** A day folder whose rows predate Paperly recording when a run happened. */
+    undated: string;
+    /** A project the state has papers for but no longer lists. */
+    goneProject: string;
+    /** "newest 6 December 2026", on a closed project folder. */
+    newest(day: string): string;
+    /** The project folder's own line: "125 papers · 12 kept". */
+    folderCount(papers: number, kept: number): string;
     /** When a search or a filter has hidden the rest. */
     noMatch(query: string): string;
     search: string;
@@ -274,9 +282,15 @@ const en: ResearchStrings = {
   },
   corpus: {
     tab: "All papers",
-    // Named, because the list is one project's and the window holds several.
-    heading: (project: string) => (project ? `All papers in ${project}` : "All papers"),
-    empty: "No paper has been scored in this project yet.",
+    // Not named after a project any more: the folders are every project, and
+    // the one in the header picks what the flows run on, not what this shows.
+    heading: "All papers",
+    empty: "No paper has been scored yet.",
+    undated: "Date not recorded",
+    goneProject: "A project Paperly no longer lists",
+    newest: (day: string) => `newest ${day}`,
+    folderCount: (papers: number, kept: number) =>
+      `${papers} ${papers === 1 ? "paper" : "papers"} · ${kept} kept`,
     noMatch: (query: string) => `Nothing here matches “${query}”.`,
     search: "Search title, author, venue or why it was kept",
     clearSearch: "Clear",
@@ -428,8 +442,12 @@ const zh: ResearchStrings = {
   corpus: {
     ...en.corpus,
     tab: "全部论文",
-    heading: (project: string) => (project ? `${project} 的全部论文` : "全部论文"),
-    empty: "这个项目还没有给任何论文评过分。",
+    heading: "全部论文",
+    empty: "还没有给任何论文评过分。",
+    undated: "没有记录日期",
+    goneProject: "Paperly 已不再列出的项目",
+    newest: (day: string) => `最近 ${day}`,
+    folderCount: (papers: number, kept: number) => `${papers} 篇 · 已保留 ${kept} 篇`,
     noMatch: (query: string) => `没有符合“${query}”的论文。`,
     search: "搜索标题、作者、发表处，或保留它的理由",
     clearSearch: "清除",

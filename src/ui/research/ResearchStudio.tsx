@@ -317,7 +317,11 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
                 paperId: snapshot.filing.paperId,
                 busy: snapshot.filing.busy,
                 report: snapshot.filing.report,
-                onFile: (paperId: string) => void fileKeptToLibrary([paperId]),
+                onFile: (paperId: string) =>
+                  void fileKeptToLibrary({
+                    projectId: snapshot.projectId ?? "",
+                    paperIds: [paperId],
+                  }),
                 onDismissReport: dismissFilingReport,
               }}
               flowName={strings.flows[openFlow]}
@@ -337,10 +341,14 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
               isZh={isZh}
               onDismissFiling={dismissFilingReport}
               onFeedback={recordDigestFeedback}
-              onFile={(paperIds?: string[]) => void fileKeptToLibrary(paperIds)}
+              // The folder names the project, and each project files into its
+              // own collection: the one in the header is not the answer here.
+              onFile={(projectId: string, paperIds?: string[]) =>
+                void fileKeptToLibrary({ projectId, paperIds })
+              }
               onOpen={(url) => Zotero.launchURL(url)}
               onUndo={clearDigestFeedback}
-              projectName={projectName}
+              projects={snapshot.projects}
             />
           ) : null}
         </main>
