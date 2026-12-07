@@ -24,6 +24,7 @@ import {
   subscribeResearch,
 } from "../../modules/research/researchService";
 import { coverageFor } from "../../modules/research/coverage";
+import { LIBRARY_PARENT } from "../../modules/research/libraryPlan";
 import type { FlowId, ResearchSnapshot } from "../../modules/research/types";
 import { FLOW_GROUPS, FLOW_IDS, SCORING_FLOWS } from "../../modules/research/types";
 import type { SidebarTheme } from "../theme";
@@ -182,6 +183,8 @@ function FlowList({
 export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioProps) {
   const snapshot = useResearch();
   const strings = researchStrings(isZh);
+  const projectName =
+    snapshot.projects.find((entry) => entry.id === snapshot.projectId)?.name ?? "";
   const [flow, setFlow] = React.useState<Pane>("new-project");
   const [argument, setArgument] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -306,6 +309,17 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
               // share one list -- whichever of them had run last -- so two of
               // them were always showing a third one's answer.
               entries={snapshot.digest.filter((entry) => entry.candidate.flow === openFlow)}
+              // A paper can go into the library from the digest it was found
+              // in, rather than only from All papers: the row the user is
+              // reading is the row they want to act on.
+              filing={{
+                collectionPath: `${LIBRARY_PARENT} / ${projectName}`,
+                paperId: snapshot.filing.paperId,
+                busy: snapshot.filing.busy,
+                report: snapshot.filing.report,
+                onFile: (paperId: string) => void fileKeptToLibrary([paperId]),
+                onDismissReport: dismissFilingReport,
+              }}
               flowName={strings.flows[openFlow]}
               isZh={isZh}
               onFeedback={recordDigestFeedback}
@@ -323,12 +337,10 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
               isZh={isZh}
               onDismissFiling={dismissFilingReport}
               onFeedback={recordDigestFeedback}
-              onFile={() => void fileKeptToLibrary()}
+              onFile={(paperIds?: string[]) => void fileKeptToLibrary(paperIds)}
               onOpen={(url) => Zotero.launchURL(url)}
               onUndo={clearDigestFeedback}
-              projectName={
-                snapshot.projects.find((entry) => entry.id === snapshot.projectId)?.name ?? ""
-              }
+              projectName={projectName}
             />
           ) : null}
         </main>

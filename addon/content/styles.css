@@ -1905,6 +1905,17 @@
   border-color: var(--pr-accent);
   background: var(--pr-accent-soft);
 }
+/* The button on a paper row. Quieter than Keep: it is the third thing on the
+   line, and a second filled button next to Keep would read as the main action
+   on a row whose main action is the verdict. */
+.paperly-research .pr-button--quiet {
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+.paperly-research .pr-button--quiet:hover:not(:disabled) {
+  color: var(--pr-text);
+}
 
 .paperly-research .pr-body {
   display: flex;
@@ -2474,6 +2485,13 @@
   border-radius: 999px;
   color: var(--pr-muted);
   font-size: 11px;
+}
+
+/* The confirm card for one row, under the row it belongs to. Inset on the
+   left so it reads as the row's own question rather than the next paper's,
+   and held to the text column rather than the full width of the list. */
+.paperly-research .pr-paper-gate {
+  margin: 10px 0 2px 34px;
 }
 
 /* Adding kept papers to the library: one button, one card, one answer. */

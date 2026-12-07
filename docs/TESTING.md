@@ -773,6 +773,63 @@ Every step below is something that used to look fine and do nothing.
    for.**
 9. Decline an `add_to_library` card. Nothing is added, `added_to_library` stays
    0, and the flow does not ask again in another shape.
+10. **Take it out of the collection and watch the marker go.** In the library
+   window, remove a paper the studio filed from
+   `Research Studio / <project>` (*Remove Item from Collection*, which leaves
+   it in My Library). **With the studio window still open**: within a second
+   the row stops saying *In My Library* and "Add N kept papers to My Library"
+   counts it again. Having to close and reopen the window is the bug.
+11. **The Bin and a real delete say the same thing.** Repeat with *Move to
+   Bin*, then with *Empty Bin*. Same answer: an item in the Bin, an item that
+   resolves to nothing, and an item outside the collection are all "the
+   project does not hold this".
+12. **A paper filed before `item_key` existed.** An old row
+   (`added_to_library = 1`, `item_key = ''`) must not be stuck with a marker
+   nobody can check. Open the studio: either the row gains its key -- look at
+   `papers.item_key` in `state.sqlite`, it fills in once and stays -- or it
+   loses the marker. What must **not** happen is the marker sitting there
+   forever because the row has no key.
+13. **Add it back.** Press "Add N kept papers to My Library" for a paper you
+   removed from the collection. It goes back into the collection and **no
+   second item appears** in the library: same key, same note, same tags.
+14. **Nothing is cleared when the library cannot answer.** Markers on papers
+   that are still in the collection survive reopening the window, repeatedly.
+   A reopen that clears every marker at once means the verdict map came back
+   empty instead of null, and the bookkeeping for papers that are sitting
+   right there has been erased.
+15. **Paperly's own filing is not a removal.** Watch the markers during a
+   filing run: none of them flicker off and on. If they do, `libraryWrites` is
+   not holding the reconciler off while the items are half-filed.
+16. **One paper, from its own row.** Every row that is not "Not for me" carries
+   **Add to My Library** beside Keep. Press it on one paper: a card opens under
+   that row naming *that* paper and `Research Studio / <project>`. Allow it.
+   Only that paper is filed -- check the collection, and check that
+   "Add N kept papers to My Library" counts one fewer. The rest of the kept
+   papers must still be outside the collection.
+17. **The marker and the button are never both there.** Scan the list: a row
+   shows *In My Library* or **Add to My Library**, never the two together, and
+   never neither unless its verdict is "Not for me". A "Not for me" row offers
+   no button at all.
+18. **Cancel writes nothing.** Open the card on a row and press **Cancel**: the
+   card closes, the button comes back enabled, `papers.added_to_library` is
+   unchanged and no `feedback` row appears.
+19. **Filing an undecided paper keeps it.** Press the button on a row with no
+   verdict. The card says adding it also marks it Kept. After it lands the row
+   reads **Kept** *and* *In My Library*, and `feedback` has one more row. A
+   paper that was already Kept gains no second `feedback` row.
+20. **One at a time, and the row says so.** While a filing runs, that row's
+   button reads *Adding…* and every other row's button is disabled. When it
+   lands the row goes straight to *In My Library* -- it must not flicker back
+   to *Adding…*.
+21. **Both directions, with the window open.** Remove that one paper from
+   `Research Studio / <project>` in the library window: within a second its row
+   drops the marker and offers the button again. Press the button again: it
+   goes back into the collection with **no second item** -- same key, same
+   note, same tags.
+22. **The button is on digest rows too.** Repeat steps 16 and 21 from a flow's
+   digest rather than All papers. A failure there has to show the same banner
+   above the list; a row that quietly goes back to offering the button is the
+   bug.
 
 #### The window's layout, and finding a paper again
 

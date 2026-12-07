@@ -116,6 +116,113 @@ function usable(item: Zotero.Item | false | null): Zotero.Item | null {
   return item.isTopLevelItem() ? item : null;
 }
 
+/** The item that key names in that library, or false. */
+const itemByKey = async (libraryID: number, key: string): Promise<Zotero.Item | false> =>
+  (await Zotero.Items.getByLibraryAndKeyAsync(libraryID, key)) as Zotero.Item | false;
+
+/**
+ * The item a recorded key names, if the user still has it.
+ *
+ * `usable` is the same rule the duplicate check uses, so "the user has this
+ * item" means one thing across the feature: an item in the Bin is not on the
+ * shelf, and neither is a key that resolves to nothing. Null when the lookup
+ * cannot be made at all, which the caller treats as "do not correct anything".
+ */
+export async function liveItem(itemKey: string): Promise<Zotero.Item | null> {
+  if (!itemKey.trim()) {
+    return null;
+  }
+  try {
+    return usable(await itemByKey(userLibraryId(), itemKey.trim()));
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return null;
+  }
+}
+
+/** The collection at `Research Studio / <project>`, or null. Never made here. */
+function filingCollection(libraryID: number, projectName: string): AnyCollection | null {
+  const named = (siblings: AnyCollection[], name: string): AnyCollection | null =>
+    (siblings || []).find((collection) => collection.name === name) ?? null;
+  const parent = named(
+    Zotero.Collections.getByLibrary(libraryID) as AnyCollection[],
+    LIBRARY_PARENT,
+  );
+  if (!parent) {
+    return null;
+  }
+  return named(
+    Zotero.Collections.getByParent(parent.id) as AnyCollection[],
+    projectName || "Untitled project",
+  );
+}
+
+const inCollection = (item: Zotero.Item, collection: AnyCollection): boolean =>
+  (item.getCollections() as number[]).includes(collection.id);
+
+/**
+ * What the library says about every paper the state claims to have filed:
+ * the key of the item sitting in `Research Studio / <project>`, or null.
+ *
+ * Null for the whole call -- not an empty map -- when the library cannot be
+ * addressed. The difference matters more than anything else here: an empty
+ * answer would read as "the user deleted all of it" and erase the bookkeeping
+ * for items that are sitting right there. The same care runs per paper: a
+ * lookup that throws leaves that paper's link alone.
+ *
+ * A missing collection is a real answer, not a failure: if
+ * `Research Studio / <project>` is not there, the project holds nothing. That
+ * does mean renaming the collection in the library clears the project's
+ * markers -- the papers stay exactly where they are, and the next "Add N kept
+ * papers" files them into a collection with the old name again.
+ *
+ * A paper with no `item_key` is looked up by identity instead, the same way
+ * filing looks for a duplicate. Those rows were written before the column
+ * existed; found, the key is reported so the caller can write it down once and
+ * never search for that paper again.
+ */
+export async function filedItemVerdicts(
+  papers: readonly KeptPaper["paper"][],
+  projectName: string,
+): Promise<Map<string, string | null> | null> {
+  if (!papers.length) {
+    return new Map();
+  }
+  let libraryID: number;
+  try {
+    libraryID = userLibraryId();
+  } catch {
+    return null;
+  }
+  if (typeof libraryID !== "number") {
+    return null;
+  }
+  let collection: AnyCollection | null;
+  try {
+    collection = filingCollection(libraryID, projectName);
+  } catch (error) {
+    Zotero.logError(error as Error);
+    return null;
+  }
+  const verdicts = new Map<string, string | null>();
+  for (const paper of papers) {
+    if (!collection) {
+      verdicts.set(paper.id, null);
+      continue;
+    }
+    try {
+      const key = paper.itemKey.trim();
+      const item = key
+        ? usable(await itemByKey(libraryID, key))
+        : await alreadyInLibrary(libraryID, paper);
+      verdicts.set(paper.id, item && inCollection(item, collection) ? item.key : null);
+    } catch (error) {
+      Zotero.logError(error as Error);
+    }
+  }
+  return verdicts;
+}
+
 /**
  * The paper, if the user already has it.
  *

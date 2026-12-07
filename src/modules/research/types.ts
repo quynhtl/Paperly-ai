@@ -417,7 +417,12 @@ export interface ResearchSnapshot {
   /** Every paper this project has scored, once each, newest scoring first. */
   corpus: CorpusEntry[];
   /** Adding kept papers to the library: the one write this surface makes outside its own state. */
-  filing: { busy: boolean; report: FilingReport | null };
+  /**
+   * The library write in flight, if any. `paperId` is set only when the user
+   * pressed the button on one row, which is what lets that row -- and only
+   * that row -- say it is working.
+   */
+  filing: { busy: boolean; paperId: string | null; report: FilingReport | null };
   /** Approvals waiting with no flow attached (an unattended scheduler run). */
   queued: ApprovalRequest[];
   cli: {

@@ -775,11 +775,13 @@ Research Studio kept this*, with the score, its three parts, the one-line reason
 and the run's date. That note is the answer to "why do I have this" a month
 later, which loose tags cannot hold and the Extra field does not get read.
 
-**One card for the batch.** The All papers view offers "Add N kept papers to My
-Library"; the card names the collection and what will happen, and one click
-files all of them. Not a card per paper -- that is the same decision asked seven
-times -- and not a silent write on the Keep click, which would be a library edit
-nobody agreed to. Keep stays what it was: a verdict in Paperly's own state.
+**One card for the batch, and a button on the row.** The All papers view offers
+"Add N kept papers to My Library"; the card names the collection and what will
+happen, and one click files all of them. Every row also carries its own *Add to
+My Library*, which files that paper and no other (see "All of them, or this
+one", below). Neither is a silent write on the Keep click, which would be a
+library edit nobody agreed to. Keep stays what it was: a verdict in Paperly's
+own state.
 
 **Nothing is copied and nothing is removed.** A paper already in the library is
 *filed*: looked up by its Zotero key when it came from the library in the first
@@ -1580,6 +1582,126 @@ tells "this project has scored nothing" apart from "nothing here matches that".
   a real ask and a different one.
 - **The search is not remembered** between openings of the window, or between
   projects. A query is about the question in your head right now.
+
+### The marker that outlived the item
+
+"In My Library" was drawn from `papers.added_to_library`, and nothing ever
+asked the library whether that was still true. Take the paper out of
+`Research Studio / <project>` and Research Studio went on claiming it. The
+user found this with a collection they had emptied and a digest that had not
+noticed.
+
+The wrong marker is the smallest part of it. The same two columns are what
+`get_candidates` reports to a Coordinator and what hands `reader` an item key,
+so a stale link does not stop at the screen: a flow is told the paper is
+already filed and `reader` is pointed at something the project no longer has.
+
+**Filed means in the project's collection**, not merely somewhere in the
+library. That was the user's call, made against the opposite reading: that the
+marker says *In My Library*, so a paper dragged out of the collection is still
+in the library and the marker is still true. The decisive argument is what
+the user is doing when they drag it out -- saying this is not part of this
+project any more -- and the studio has no other place to hear that. The cost
+is that the two words on the chip are now shorter than what they mean.
+
+The reconciliation is in `loadResearchState` -> `buildDigest` ->
+`reconcileLibraryLinks`, over `filedItemVerdicts`:
+
+- Every paper that claims to be filed is asked about. One with an `item_key`
+  is a cache lookup; one without -- written before the column existed -- is
+  looked up by identity, the same DOI / arXiv / title search filing uses to
+  find a duplicate. Those rows used to be unanswerable forever, which is
+  exactly the case the user hit first.
+- Found, and in the collection: the key is written back (`relink`), so the
+  search happens once per row and never again.
+- Not found, in the Bin, or in the library but out of the collection:
+  `added_to_library = 0`, `item_key = ''`.
+- **A missing collection is an answer, not a failure.** No
+  `Research Studio / <project>` means the project holds nothing. Renaming that
+  collection in the library therefore clears the project's markers -- the
+  papers stay where they are, and the next "Add N kept papers" files them into
+  a collection with the old name again.
+- **Nothing is corrected without an answer.** `filedItemVerdicts` returns null
+  if the library cannot be addressed, and leaves a paper alone if its own
+  lookup throws. An empty verdict map never reads as "the user deleted
+  everything": only an explicit null per paper does.
+- Clearing touches Paperly's own bookkeeping only. Nothing in the user's
+  library is written by this path, ever.
+
+**The paper becomes addable again.** This reverses an earlier decision -- that
+a paper filed and then removed "was removed on purpose" and should not be
+offered twice. A removal is as often a slip as a decision, and the old answer
+left a paper in a state with no way out: no marker worth trusting and no way
+to put it back. Adding it back still takes a click on a card that names it,
+and re-files the item that already exists rather than making a second one.
+
+**It also has to happen while the window is open.** The removing is done in
+the *other* window, so a correction that only runs on open leaves a stale
+marker on screen for as long as the studio stays open -- which is how the user
+met this the second time. `watchLibrary` registers a Zotero notifier for
+`item` and `collection-item` while the studio is up, coalesces the burst that
+emptying a collection produces, and re-reads. A read alone would miss the
+live case; a listener alone would miss everything that happened while Paperly
+was not running. Both.
+
+**Paperly's own writes are not the user removing anything.** A filing run
+passes through states -- item saved, not yet in the collection, flag not yet
+written -- and fires notifications in the middle of them. `libraryWrites`
+counts the writes in flight and the reconciler stands down above zero.
+
+What a test can hold still is in `libraryLink.ts`: which rows to ask about,
+and what a verdict does to a row. `library.ts` keeps the half that needs the
+app.
+
+### All of them, or this one
+
+"Add N kept papers to My Library" was the only way in, so filing one paper meant
+filing every kept paper in the project. The user asked for a button on the row:
+*not necessarily all the papers I kept*.
+
+**The row shows exactly one of two things**, and they are the same fact seen
+from two sides -- the project's collection either holds this paper or it does
+not. `rowLibraryState` (`libraryRow.ts`) decides, from that one fact, in this
+order:
+
+| | |
+| --- | --- |
+| `filed` | the marker, *In My Library*, no button |
+| `busy` | the button, disabled, saying *Adding…* |
+| `offer` | the button |
+| `none` | neither: the user said "not for me" about this paper |
+
+Filed is read before busy on purpose. The service clears `filing.paperId` and
+sets `added_to_library` in one reload, and a row that preferred busy would
+flicker back to *Adding…* after the work had landed. A "not for me" row is the
+one row with neither: a button inviting the user to file it argues with the
+verdict they just gave. An *undecided* row does get the button -- pointing at
+one row on purpose is a clearer signal than a verdict nobody has given yet.
+
+**Filing an undecided paper records the Keep it implies.** Otherwise the item
+would carry `Paperly: kept` and a note headed *Why Research Studio kept this*
+while the state said the user had never decided, and the next scout would go on
+offering it. The card says so before anything happens; `marksKept` is the test.
+
+**The card still comes up.** Per-paper could have been one click -- the decision
+is smaller than the batch -- but the write is the same size: an item, a tag, a
+note, a file fetched off the network, in a collection the user may not have seen
+yet. The card is where the collection path is named. It is a confirm, not an
+approval gate: the user raised it themselves, in the view they are reading.
+
+**One filing at a time.** While any filing runs, every other row's button is
+disabled rather than hidden: two writes racing for the same collection is
+exactly what `libraryWrites` exists to prevent, and the service would refuse the
+second anyway. A disabled button that says why beats a click that does nothing.
+
+**The button is on digest rows too**, not only in All papers, because the row
+the user is reading is the row they want to act on. That is why `FilingBanner`
+moved out of `CorpusView` into `DigestView.tsx` and is drawn in both: a filing
+started from a digest row that fails has to be able to say so.
+
+Which papers an explicit ask may file is `entriesToFile`: the ids named, minus
+anything already in the collection (never filed twice) and anything marked "not
+for me" (the button is not there, and the id alone must not get round it).
 
 ## TODO
 

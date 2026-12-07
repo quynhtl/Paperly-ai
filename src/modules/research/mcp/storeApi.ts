@@ -152,6 +152,11 @@ export interface ResearchStateStore {
   getPaper(paperId: string): Promise<PaperRecord | null>;
   /** Records that the paper is in the library, and which item it became. */
   markAddedToLibrary(paperId: string, itemKey?: string): Promise<void>;
+  /**
+   * Forgets that, because the item is no longer in the user's library. Only
+   * Paperly's own bookkeeping is dropped; nothing in the library is touched.
+   */
+  clearLibraryLink(paperId: string): Promise<void>;
   putKeynote(projectId: string, input: KeynoteInput): Promise<KeynoteRecord>;
   getKeynotes(projectId: string, paperIds?: string[], since?: number): Promise<KeynoteRecord[]>;
   getClusters(projectId: string): Promise<Cluster[]>;

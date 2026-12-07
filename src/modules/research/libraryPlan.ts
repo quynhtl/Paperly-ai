@@ -286,8 +286,12 @@ export interface KeptPaper {
  * The kept papers that are not in the library yet.
  *
  * `addedToLibrary` is the only thing that stops a second click adding a second
- * copy; a paper the user kept, filed and then deleted from their library is not
- * offered again, which is the right answer -- they deleted it on purpose.
+ * copy. A paper the user kept, filed and then took back out of the project's
+ * collection *is* offered again: the flag is cleared once the library says the
+ * project no longer holds it (libraryLink.ts), because a removal is as often a
+ * slip as a decision, and the old answer left the paper with no way back in.
+ * Adding it again re-files the item that already exists; it never makes a
+ * second one.
  */
 export function papersToFile<T extends { paper: PaperRecord; kept: boolean | null }>(
   entries: T[],

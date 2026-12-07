@@ -16,7 +16,7 @@ import { AgentMarkdown } from "../agent/AgentMarkdown";
 import { matchesQuery } from "../../modules/research/corpusSearch";
 import { LIBRARY_PARENT, papersToFile } from "../../modules/research/libraryPlan";
 import type { CorpusEntry, FilingReport } from "../../modules/research/types";
-import { PaperCard } from "./DigestView";
+import { FilingBanner, PaperCard } from "./DigestView";
 import { researchStrings } from "./researchStrings";
 import { whenLabel } from "./when";
 
@@ -25,11 +25,15 @@ export interface CorpusViewProps {
   flowNames: Record<string, string>;
   /** The project's name, which is also the collection the papers go in. */
   projectName: string;
-  filing: { busy: boolean; report: FilingReport | null };
+  filing: { busy: boolean; paperId: string | null; report: FilingReport | null };
   isZh: boolean;
   onFeedback: (paperId: string, kept: boolean) => void;
   onUndo: (paperId: string) => void;
-  onFile: () => void;
+  /**
+   * Files papers. No argument is the batch button -- every kept paper not yet
+   * in the collection; a list is one row's own button.
+   */
+  onFile: (paperIds?: string[]) => void;
   onDismissFiling: () => void;
   onOpen: (url: string) => void;
 }
@@ -202,28 +206,12 @@ export function CorpusView({
           count={waiting.length}
           isZh={isZh}
           onCancel={() => setAsking(false)}
-          onConfirm={onFile}
+          onConfirm={() => onFile()}
           path={path}
         />
       ) : null}
 
-      {filing.report ? (
-        <div className="pr-banner pr-banner--ok pr-corpus-filed">
-          <div>
-            {strings.library.filed(
-              filing.report.created,
-              filing.report.existing,
-              filing.report.collectionPath,
-            )}
-          </div>
-          {filing.report.failures.length ? (
-            <div className="pr-banner-help">{strings.library.failed(filing.report.failures)}</div>
-          ) : null}
-          <button className="pr-button" onClick={onDismissFiling} type="button">
-            {strings.library.dismiss}
-          </button>
-        </div>
-      ) : null}
+      <FilingBanner isZh={isZh} onDismiss={onDismissFiling} report={filing.report} />
 
       {!shown.length ? (
         // Two different answers: a project with nothing in it, and a search
@@ -236,6 +224,16 @@ export function CorpusView({
           {shown.map((entry) => (
             <PaperCard
               entry={entry}
+              filing={{
+                collectionPath: path,
+                paperId: filing.paperId,
+                busy: filing.busy,
+                // The banner is drawn once, above the list, so the rows do not
+                // each carry a copy of it.
+                report: null,
+                onFile: (paperId: string) => onFile([paperId]),
+                onDismissReport: onDismissFiling,
+              }}
               isZh={isZh}
               key={entry.candidate.id}
               // Where the row came from. A row whose flow is empty says so

@@ -14,9 +14,64 @@
 
 import React from "react";
 import { paperMeta } from "../../modules/research/paperMeta";
-import type { CorpusEntry, DigestEntry, ScoringRun } from "../../modules/research/types";
+import { marksKept, rowLibraryState } from "../../modules/research/libraryRow";
+import type {
+  CorpusEntry,
+  DigestEntry,
+  FilingReport,
+  ScoringRun,
+} from "../../modules/research/types";
+import { AgentMarkdown } from "../agent/AgentMarkdown";
 import { researchStrings } from "./researchStrings";
 import { whenLabel } from "./when";
+
+/**
+ * What came of the last filing, wherever it was started from.
+ *
+ * Shared by both views rather than living in All papers, because the button
+ * now exists on a digest row too and a filing that fails there has to say so.
+ * A row that quietly goes back to offering the button, after the user pressed
+ * it and watched it work, reads as a click that did nothing.
+ */
+export function FilingBanner({
+  report,
+  isZh,
+  onDismiss,
+}: {
+  report: FilingReport | null;
+  isZh: boolean;
+  onDismiss: () => void;
+}) {
+  const strings = researchStrings(isZh);
+  if (!report) {
+    return null;
+  }
+  return (
+    <div className="pr-banner pr-banner--ok pr-corpus-filed">
+      <div>{strings.library.filed(report.created, report.existing, report.collectionPath)}</div>
+      {report.failures.length ? (
+        <div className="pr-banner-help">{strings.library.failed(report.failures)}</div>
+      ) : null}
+      <button className="pr-button" onClick={onDismiss} type="button">
+        {strings.library.dismiss}
+      </button>
+    </div>
+  );
+}
+
+/** What a row needs to know about filing, and how to start one. */
+export interface RowFiling {
+  /** "Research Studio / Agent gaps", named in the card before anything runs. */
+  collectionPath: string;
+  /** The row whose filing is in flight, or null. */
+  paperId: string | null;
+  /** True while any filing runs: one at a time, so every other row waits. */
+  busy: boolean;
+  /** What came of the last one, for the banner above the list. */
+  report: FilingReport | null;
+  onFile: (paperId: string) => void;
+  onDismissReport: () => void;
+}
 
 export interface DigestViewProps {
   entries: DigestEntry[];
@@ -28,6 +83,11 @@ export interface DigestViewProps {
   onFeedback: (paperId: string, kept: boolean) => void;
   onUndo: (paperId: string) => void;
   onOpen: (url: string) => void;
+  /**
+   * Filing from a digest row, so a paper can go in without first being found
+   * again in All papers. Absent, the rows show no button.
+   */
+  filing?: RowFiling;
 }
 
 export function percent(value: number): string {
@@ -54,6 +114,7 @@ export function PaperCard({
   onFeedback,
   onUndo,
   onOpen,
+  filing,
 }: {
   entry: DigestEntry | CorpusEntry;
   isZh: boolean;
@@ -62,9 +123,22 @@ export function PaperCard({
   onFeedback: (paperId: string, kept: boolean) => void;
   onUndo: (paperId: string) => void;
   onOpen: (url: string) => void;
+  /** Absent in a view that cannot file, which keeps the button out of it. */
+  filing?: RowFiling;
 }) {
   const strings = researchStrings(isZh);
   const { candidate, paper, kept } = entry;
+  const [asking, setAsking] = React.useState(false);
+  const library = filing ? rowLibraryState(entry, filing.paperId) : "none";
+  // The card is about a paper, and the answer to "is this paper filed" can
+  // change under it -- the user may have pressed the batch button, or filed it
+  // from another row, or the library watcher may have seen it arrive. When it
+  // does, the question the card is asking no longer exists.
+  React.useEffect(() => {
+    if (library !== "offer") {
+      setAsking(false);
+    }
+  }, [library]);
   return (
     <li className={kept === false ? "pr-paper pr-paper--dropped" : "pr-paper"}>
       <div className="pr-paper-head">
@@ -125,8 +199,27 @@ export function PaperCard({
             </button>
           </>
         )}
-        {paper.addedToLibrary ? (
+        {/* The marker and the button are the same fact seen from two sides,
+            so exactly one of them is drawn -- never both, and never neither
+            for a paper the user could file. `rowLibraryState` is what decides,
+            and it is tested on its own. */}
+        {library === "filed" ? (
           <span className="pr-paper-filed">{strings.digest.inLibrary}</span>
+        ) : null}
+        {library === "offer" || library === "busy" ? (
+          <button
+            className="pr-button pr-button--quiet"
+            // Every row waits while any filing runs: two writes at once would
+            // race for the same collection, and the service refuses the second
+            // anyway. Better to say so than to look like a click that did
+            // nothing.
+            disabled={filing?.busy || asking}
+            onClick={() => setAsking(true)}
+            title={filing?.collectionPath}
+            type="button"
+          >
+            {library === "busy" ? strings.library.busy : strings.library.addOne}
+          </button>
         ) : null}
         {paper.url ? (
           <button className="pr-link" onClick={() => onOpen(paper.url)} type="button">
@@ -134,6 +227,50 @@ export function PaperCard({
           </button>
         ) : null}
       </div>
+
+      {/* Below the row it belongs to, not at the top of the list: the user
+          pressed a button on this paper, and a card that appears somewhere
+          off-screen is a card they did not see. */}
+      {asking && filing ? (
+        <article aria-live="polite" className="pr-gate pr-gate--pending pr-paper-gate">
+          <h3 className="pr-gate-title">{strings.library.confirmOneTitle(paper.title)}</h3>
+          <div className="pr-gate-detail">
+            <AgentMarkdown
+              copiedLabel={strings.digest.kept}
+              copyLabel={strings.digest.why}
+              text={
+                strings.library.confirmBody(filing.collectionPath) +
+                (marksKept(entry) ? strings.library.alsoKeeps : "")
+              }
+            />
+          </div>
+          <div className="pr-gate-actions">
+            <button
+              className="pr-button pr-button--primary"
+              disabled={filing.busy}
+              onClick={() => {
+                // Closed here rather than when the filing answers: the row
+                // itself then shows what is happening, and a card hanging
+                // around over a row that already says "Adding…" is two
+                // statements of one thing.
+                setAsking(false);
+                filing.onFile(paper.id);
+              }}
+              type="button"
+            >
+              {strings.library.confirmAdd}
+            </button>
+            <button
+              className="pr-button"
+              disabled={filing.busy}
+              onClick={() => setAsking(false)}
+              type="button"
+            >
+              {strings.library.cancel}
+            </button>
+          </div>
+        </article>
+      ) : null}
     </li>
   );
 }
@@ -146,6 +283,7 @@ export function DigestView({
   onFeedback,
   onUndo,
   onOpen,
+  filing,
 }: DigestViewProps) {
   const strings = researchStrings(isZh);
   if (!entries.length) {
@@ -174,10 +312,18 @@ export function DigestView({
         <h2 className="pr-section-title">{strings.digest.heading}</h2>
         <span className="pr-digest-run">{strings.digest.ran(whenLabel(runAt), entries.length)}</span>
       </div>
+      {filing ? (
+        <FilingBanner
+          isZh={isZh}
+          onDismiss={filing.onDismissReport}
+          report={filing.report}
+        />
+      ) : null}
       <ol className="pr-digest-list">
         {entries.map((entry) => (
           <PaperCard
             entry={entry}
+            filing={filing}
             isZh={isZh}
             key={entry.candidate.id}
             onFeedback={onFeedback}

@@ -14,7 +14,12 @@ import { bindReactDomGlobals } from "../utils/reactGlobals";
 import { isChineseLocale } from "../utils/locale";
 import { getSidebarTheme, isDarkTheme } from "../ui/theme";
 import { ResearchStudio } from "../ui/research/ResearchStudio";
-import { loadResearchState, refreshResearchCli } from "./research/researchService";
+import {
+  loadResearchState,
+  refreshResearchCli,
+  unwatchLibrary,
+  watchLibrary,
+} from "./research/researchService";
 
 const STUDIO_URL = `chrome://${config.addonRef}/content/researchStudio.xhtml`;
 const MENU_ITEM_ID = "zotero-webai-research-menuitem";
@@ -96,6 +101,9 @@ export function registerResearchStudioWindow(win: Window): void {
         }),
       );
       refreshResearchCli();
+      // While the window is open, a paper taken out of the project's
+      // collection has to lose its marker without waiting for a reopen.
+      watchLibrary();
       void loadResearchState();
     } catch (error) {
       Zotero.logError(error as Error);
@@ -108,6 +116,7 @@ export function unregisterResearchStudioWindow(win: Window): void {
   if (!state || state.window !== win) {
     return;
   }
+  unwatchLibrary();
   try {
     state.root?.unmount();
   } catch (error) {
@@ -122,6 +131,7 @@ export function closeResearchStudio(): void {
   if (!open) {
     return;
   }
+  unwatchLibrary();
   try {
     open.root?.unmount();
   } catch {

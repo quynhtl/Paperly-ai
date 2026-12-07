@@ -114,6 +114,12 @@ export interface ResearchStrings {
     confirmTitle(count: number): string;
     confirmBody(path: string): string;
     confirmAdd: string;
+    /** The button on one row, for a paper that is not filed. */
+    addOne: string;
+    /** Its title in the card that opens: the paper named, not a count. */
+    confirmOneTitle(title: string): string;
+    /** Added under the body when the paper has no verdict yet. */
+    alsoKeeps: string;
     cancel: string;
     busy: string;
     filed(created: number, existing: number, path: string): string;
@@ -292,6 +298,11 @@ const en: ResearchStrings = {
       "or DOI, so an open-access PDF comes with it; a paper you already have is filed there " +
       "rather than copied. Nothing is ever removed.",
     confirmAdd: "Add to My Library",
+    addOne: "Add to My Library",
+    confirmOneTitle: (title: string) => `Add “${title}” to My Library?`,
+    alsoKeeps:
+      "\n\nYou have not judged this paper yet, so adding it also marks it **Kept** — " +
+      "the item carries that tag and a note saying why, and both have to be true.",
     cancel: "Cancel",
     busy: "Adding…",
     filed: (created: number, existing: number, path: string) =>
@@ -438,6 +449,11 @@ const zh: ResearchStrings = {
       "每篇附一条简短的说明，写清楚当初为什么保留。Paperly 会用 arXiv 编号或 DOI 查一遍，开放获取的 PDF 会一起下载；" +
       "文库里已有的论文只会被归入该分类，不会复制一份。任何东西都不会被删除。",
     confirmAdd: "加入我的文库",
+    addOne: "加入我的文库",
+    confirmOneTitle: (title: string) => `把《${title}》加入我的文库？`,
+    alsoKeeps:
+      "\n\n这篇还没有判定，加入的同时会标记为 **已保留** —— " +
+      "条目会带上该标签和一条说明，两者都必须属实。",
     cancel: "取消",
     busy: "正在加入…",
     filed: (created: number, existing: number, path: string) =>

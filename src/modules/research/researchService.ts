@@ -15,7 +15,16 @@ import { errorMessage, later, newUuid, randomHex } from "../agent/util";
 import { NO_TOTALS, mergeRunTotals, rateLimitNotice } from "./coordinatorStream";
 import { applyVerdict, latestPerPaper, newestRunPerFlow, verdictFor } from "./digest";
 import { gateRoute } from "./gateRoute";
-import { ensureItemFile, fileKeptPapers, hasFullTextFile, hasReadableFile } from "./library";
+import {
+  ensureItemFile,
+  fileKeptPapers,
+  filedItemVerdicts,
+  hasFullTextFile,
+  hasReadableFile,
+  liveItem,
+} from "./library";
+import { filedPapers, reconcileLinks } from "./libraryLink";
+import { entriesToFile, marksKept } from "./libraryRow";
 import { papersToFile } from "./libraryPlan";
 import type { KeptPaper } from "./libraryPlan";
 import { paperIdsFrom, summarize } from "./libraryAdd";
@@ -47,6 +56,7 @@ import type {
   FilingReport,
   FlowId,
   FlowRun,
+  PaperRecord,
   ProjectBudget,
   ProjectRecord,
   ResearchSnapshot,
@@ -314,7 +324,21 @@ let digest: DigestEntry[] = [];
 let corpus: CorpusEntry[] = [];
 /** The newest recorded run of each scoring flow, the empty ones included. */
 let runs: ScoringRun[] = [];
-let filing: { busy: boolean; report: FilingReport | null } = { busy: false, report: null };
+let filing: { busy: boolean; paperId: string | null; report: FilingReport | null } = {
+  busy: false,
+  paperId: null,
+  report: null,
+};
+/**
+ * How many library writes are in flight.
+ *
+ * A filing run passes through states the reconciler would read as the user
+ * taking a paper away -- the item saved but not yet in the collection, the
+ * collection joined but the flag not yet written -- and the library's own
+ * change notifications arrive in the middle of them. Nothing is corrected
+ * while this is above zero.
+ */
+let libraryWrites = 0;
 let problem: string | null = null;
 
 let cliChecking = false;
@@ -432,7 +456,11 @@ async function buildDigest(
   if (!candidates.length) {
     return { digest: [], corpus: [], runs: newestPerFlow(recorded) };
   }
-  const papers = new Map((await opened.getPapers(projectId)).map((paper) => [paper.id, paper]));
+  const papers = new Map(
+    (await reconcileLibraryLinks(opened, projectId, await opened.getPapers(projectId))).map(
+      (paper) => [paper.id, paper],
+    ),
+  );
   const dropped = new Set(await opened.getNegativeIds(projectId));
   const kept = new Set(await opened.getPositiveIds(projectId));
   const entry = (candidate: DigestEntry["candidate"]): DigestEntry | null => {
@@ -453,6 +481,121 @@ async function buildDigest(
     return built ? [{ ...built, times: row.times }] : [];
   });
   return { digest: digestRows, corpus: corpusRows, runs: newestPerFlow(recorded) };
+}
+
+/**
+ * Papers the project's collection no longer holds, forgotten.
+ *
+ * On every read of the state, and on every change the library reports while
+ * the window is open (`watchLibrary`). Not on one or the other: the removing
+ * happens in the main window, often while this surface is closed and often
+ * while Paperly is not running at all, so a listener alone would miss it and a
+ * read alone would leave a stale marker on screen for as long as the window
+ * stayed open. The read costs one cache lookup per filed paper.
+ *
+ * Skipped while Paperly is itself writing to the library, because a filing run
+ * passes through states -- item saved, not yet in the collection, flag not yet
+ * written -- that are not the user removing anything.
+ *
+ * The writes go to Paperly's own state file; the library is only read. A
+ * failure to write is logged and the screen still shows the truth: the next
+ * read does the correction again.
+ */
+async function reconcileLibraryLinks(
+  opened: ResearchStateStore,
+  projectId: string,
+  papers: PaperRecord[],
+): Promise<PaperRecord[]> {
+  if (libraryWrites > 0) {
+    return papers;
+  }
+  const projectName = projects.find((entry) => entry.id === projectId)?.name || "";
+  const verdicts = await filedItemVerdicts(filedPapers(papers), projectName).catch((error) => {
+    Zotero.logError(error as Error);
+    return null;
+  });
+  if (!verdicts) {
+    return papers;
+  }
+  const result = reconcileLinks(papers, verdicts);
+  for (const paperId of result.clear) {
+    await opened.clearLibraryLink(paperId).catch((error) => {
+      Zotero.logError(error as Error);
+    });
+  }
+  for (const { id, itemKey } of result.relink) {
+    await opened.markAddedToLibrary(id, itemKey).catch((error) => {
+      Zotero.logError(error as Error);
+    });
+  }
+  return result.papers;
+}
+
+/* ------------------------------------------------ watching the library */
+
+let libraryObserver: string | null = null;
+let libraryRecheck: (() => void) | null = null;
+
+/**
+ * Re-read the state when the user changes their library, while the window is
+ * open.
+ *
+ * Removing a paper from the project's collection happens in the *other*
+ * window, and the studio has no reason to look again on its own: without this
+ * the marker it drew minutes ago stays right until the window is reopened,
+ * which is exactly the complaint this came from.
+ *
+ * `collection-item` is the event that matters -- a paper dragged out of
+ * `Research Studio / <project>` is a collection membership change, not an item
+ * change -- and `item` covers the Bin and a real delete. Coalesced, because
+ * emptying the Bin fires once per item and the answer is the same for all of
+ * them, and ignored entirely while Paperly is the one writing.
+ */
+export function watchLibrary(): void {
+  if (libraryObserver) {
+    return;
+  }
+  try {
+    libraryObserver = Zotero.Notifier.registerObserver(
+      {
+        notify: (event: string, type: string) => {
+          if (type !== "item" && type !== "collection-item") {
+            return;
+          }
+          if (!["add", "remove", "delete", "trash", "modify"].includes(event)) {
+            return;
+          }
+          if (libraryWrites > 0) {
+            return;
+          }
+          libraryRecheck?.();
+          libraryRecheck = later(() => {
+            libraryRecheck = null;
+            void loadResearchState();
+          }, 600);
+        },
+      },
+      ["item", "collection-item"],
+      "paperly-research-library",
+    ) as string;
+  } catch (error) {
+    Zotero.logError(error as Error);
+  }
+}
+
+/** Stops watching. Called when the studio window closes. */
+export function unwatchLibrary(): void {
+  libraryRecheck?.();
+  libraryRecheck = null;
+  if (!libraryObserver) {
+    return;
+  }
+  try {
+    Zotero.Notifier.unregisterObserver(libraryObserver);
+  } catch (error) {
+    Zotero.logError(error as Error);
+  }
+  libraryObserver = null;
 }
 
 /** The last run of each scoring flow: what the window says "ran at" about. */
@@ -731,6 +874,24 @@ async function addApprovedPapers(
     return { add_to_library_error: `Paperly could not open the research state: ${errorMessage(error)}` };
   }
 
+  // Paperly is about to write to the library, so the reconciler stands down
+  // until this is over: half-filed items are not the user taking papers away.
+  libraryWrites += 1;
+  try {
+    return await fileApprovedPapers(flow, projectId, project, state, paperIds);
+  } finally {
+    libraryWrites -= 1;
+    await loadResearchState();
+  }
+}
+
+async function fileApprovedPapers(
+  flow: ActiveFlow,
+  projectId: string,
+  project: ProjectRecord | undefined,
+  state: ResearchStateStore,
+  paperIds: string[],
+): Promise<Record<string, unknown>> {
   // The corpus row is where the tags and the provenance note come from: which
   // flow found this paper, when, and what it was scored on.
   const byPaper = new Map(corpus.map((entry) => [entry.paper.id, entry]));
@@ -750,32 +911,38 @@ async function addApprovedPapers(
       });
       continue;
     }
+    let filed = paper;
     if (paper.addedToLibrary && paper.itemKey) {
       // Whether it has a file is read off the item, not assumed. "Already
       // added" and "already readable" are different answers, and `reader` is
       // told not to write a keynote for a paper with no pages.
-      const existing = (await Zotero.Items.getByLibraryAndKeyAsync(
-        Zotero.Libraries.userLibraryID,
-        paper.itemKey,
-      )) as Zotero.Item | false;
-      // A paper filed by an earlier run, before Paperly tried this hard for a
-      // file, is the likeliest one to be unreadable -- and a card naming it
-      // again is a flow saying it wants to read it now.
+      const existing = await liveItem(paper.itemKey);
       if (existing) {
+        // A paper filed by an earlier run, before Paperly tried this hard for
+        // a file, is the likeliest one to be unreadable -- and a card naming
+        // it again is a flow saying it wants to read it now.
         await ensureItemFile(existing, paper).catch((error) => {
           Zotero.logError(error as Error);
         });
+        outcomes.push({
+          paperId,
+          title: paper.title,
+          itemKey: paper.itemKey,
+          how: "already",
+          hasFile: hasReadableFile(existing),
+          hasPdf: hasFullTextFile(existing),
+          problem: "",
+        });
+        continue;
       }
-      outcomes.push({
-        paperId,
-        title: paper.title,
-        itemKey: paper.itemKey,
-        how: "already",
-        hasFile: existing ? hasReadableFile(existing) : false,
-        hasPdf: existing ? hasFullTextFile(existing) : false,
-        problem: existing ? "" : "the item key is recorded but the item is no longer in the library",
+      // The item is gone from the library, so the record of it is wrong.
+      // Reporting "already added" here would hand the flow a key that
+      // resolves to nothing; forgetting the link and filing the paper again is
+      // what the card the user approved says will happen.
+      await state.clearLibraryLink(paperId).catch((error) => {
+        Zotero.logError(error as Error);
       });
-      continue;
+      filed = { ...paper, addedToLibrary: 0, itemKey: "" };
     }
     const entry = byPaper.get(paperId);
     if (!entry) {
@@ -790,7 +957,7 @@ async function addApprovedPapers(
       });
       continue;
     }
-    wanted.push({ paper, candidate: entry.candidate });
+    wanted.push({ paper: filed, candidate: entry.candidate });
   }
 
   if (wanted.length) {
@@ -836,7 +1003,6 @@ async function addApprovedPapers(
   const report = summarize(outcomes);
   flow.run.notices = [...flow.run.notices, report];
   notify(true);
-  await loadResearchState();
   return {
     added: outcomes.map((row) => ({
       paper_id: row.paperId,
@@ -1309,27 +1475,40 @@ export async function recordDigestFeedback(paperId: string, kept: boolean): Prom
  * Adds the papers the user kept to their own Paperly library.
  *
  * The only write this surface makes outside its own state file, and the user's
- * own click starts it -- no flow, no subagent and no tool can reach it. The
- * window asks once, for the whole batch, and names every paper before the
- * click; what Paperly then does is in library.ts, and it is additive
- * throughout: a collection, two tags and one note. Nothing is removed, now or
- * when the user later says "not for me".
+ * own click starts it -- no flow, no subagent and no tool can reach it. What
+ * Paperly then does is in library.ts, and it is additive throughout: a
+ * collection, two tags and one note. Nothing is removed, now or when the user
+ * later says "not for me".
+ *
+ * Two ways in, one path. With no argument it files every kept paper that is
+ * not in the collection, which is the All papers button. With `paperIds` it
+ * files exactly those, which is the button on a row -- the user named the
+ * paper, so the verdict filter does not apply to it, and an undecided paper
+ * filed this way is recorded as kept, because the item it becomes carries the
+ * `Paperly: kept` tag and a note headed *Why Research Studio kept this*, and
+ * those have to be true. The card says so before anything is written.
  *
  * `addedToLibrary` is what stops the second click adding a second copy, and it
  * is written per paper as each one lands, so a batch that fails half way
  * through does not re-file the half that worked.
  */
-export async function fileKeptToLibrary(): Promise<void> {
+export async function fileKeptToLibrary(paperIds?: string[]): Promise<void> {
   const projectId = currentProjectId();
   const project = projects.find((entry) => entry.id === projectId);
+  // One filing at a time. Both buttons are disabled while one runs, but the
+  // check lives here too: the guard that matters is the one next to the write.
   if (!projectId || !project || filing.busy) {
     return;
   }
-  const waiting = papersToFile(corpus);
+  const waiting = paperIds ? entriesToFile(corpus, paperIds) : papersToFile(corpus);
   if (!waiting.length) {
     return;
   }
-  filing = { busy: true, report: null };
+  // Only the one-row button names a single paper, and only then does a row
+  // have something to show about itself.
+  const row = paperIds && waiting.length === 1 ? waiting[0].paper.id : null;
+  filing = { busy: true, paperId: row, report: null };
+  libraryWrites += 1;
   notify(true);
   try {
     const opened = await getStore();
@@ -1344,6 +1523,14 @@ export async function fileKeptToLibrary(): Promise<void> {
       // the flag rather than only reported here.
       await opened.markAddedToLibrary(paper.paperId, paper.itemKey);
     }
+    // Written after the filing, not before: a paper that could not be filed
+    // has not been kept by this click either, and the verdict would be a
+    // record of something that did not happen.
+    for (const entry of waiting) {
+      if (result.filed.some((paper) => paper.paperId === entry.paper.id) && marksKept(entry)) {
+        await opened.recordFeedback(projectId, entry.paper.id, true);
+      }
+    }
     if (result.filed.length) {
       await opened.recordDecision(
         projectId,
@@ -1357,6 +1544,7 @@ export async function fileKeptToLibrary(): Promise<void> {
     }
     filing = {
       busy: false,
+      paperId: null,
       report: {
         collectionPath: result.collectionPath,
         created: result.filed.filter((paper) => paper.created).length,
@@ -1365,15 +1553,17 @@ export async function fileKeptToLibrary(): Promise<void> {
       },
     };
   } catch (error) {
-    filing = { busy: false, report: null };
+    filing = { busy: false, paperId: null, report: null };
     setResearchProblem(`Those papers could not be added to the library: ${errorMessage(error)}`);
+  } finally {
+    libraryWrites -= 1;
   }
   await loadResearchState();
 }
 
 /** Clears the "filed N papers" line once the user has read it. */
 export function dismissFilingReport(): void {
-  filing = { busy: false, report: null };
+  filing = { busy: false, paperId: null, report: null };
   notify(true);
 }
 

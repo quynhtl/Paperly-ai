@@ -864,6 +864,10 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       await run(`UPDATE papers SET added_to_library=1, item_key=? WHERE id=?`, [itemKey, paperId]);
     },
 
+    async clearLibraryLink(paperId: string): Promise<void> {
+      await run(`UPDATE papers SET added_to_library=0, item_key='' WHERE id=?`, [paperId]);
+    },
+
     async putKeynote(projectId: string, input: KeynoteInput): Promise<KeynoteRecord> {
       const paper = await upsertPaper(projectId, input.paper);
       const existing = await one(`SELECT id FROM keynotes WHERE paper_id=?`, [paper.id]);
