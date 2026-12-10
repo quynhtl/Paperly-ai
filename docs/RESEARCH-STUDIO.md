@@ -36,7 +36,8 @@ materializes:
 | `src/modules/research/digest.ts` | Which rows the window draws: a flow's newest run, and the whole corpus. Pure |
 | `src/modules/research/coverage.ts` | How far back a watching flow would look, and whether to say so. Pure |
 | `src/modules/research/libraryPlan.ts` | What a kept paper becomes in the library: identity, type, fields, creators, tags, note. Pure |
-| `src/modules/research/library.ts` | The half that needs Zotero: the collection, the duplicate lookup, the save |
+| `src/modules/research/titleLookup.ts` | Is this the same paper? Title normalising, the match rule, the author rule, the search answers. Pure |
+| `src/modules/research/library.ts` | The half that needs Zotero: the collection, the duplicate lookup, the save, the file |
 | `src/ui/research/` | The window's React: root, flow runner, approval card, project picker, digest, All papers |
 | `addon/content/researchStudio.xhtml` | The window itself |
 | `addon/research-workspace/` | `CLAUDE.md`, `agents/`, `commands/`, `skills/` — shipped in the `.xpi`, copied out at run time |
@@ -1366,7 +1367,14 @@ onto an item the user already had (their decision, 2026-12-06):
    OpenReview's `pdf?id=`. A list rather than one link, because the first
    failing says nothing about the second -- arXiv throttles bursts.
    `pdfUrlsFor` is pure and tested; it names nothing it is not sure of, since
-   an HTML page saved as a PDF is worse than no file.
+   an HTML page saved as a PDF is worse than no file. The call passes
+   `renameIfAllowedType: true`, so the stored file is named the way *Find
+   Available PDF* names it -- "Author et al. - Year - Title.pdf" -- rather than
+   after the URL's last segment, which had `arxiv.org/pdf/2604.06268` landing
+   on the shelf as `2604.pdf`. A paper this surface filed should be
+   indistinguishable from one the user added by hand, and the decision stays
+   the app's: `importFromURL` asks `isRenameAllowedForType` first, so a user
+   who turned `autoRenameFiles` off keeps the downloaded name.
 3. **Paperly's own "Find Available PDF"**, `Zotero.Attachments.addAvailableFile`
    -- the same code as the right-click the user would otherwise do by hand. It
    walks the item's DOI and URL, then the open-access index, and attaches only
@@ -1375,9 +1383,13 @@ onto an item the user already had (their decision, 2026-12-06):
    The paper's DOI is all that leaves the machine; `canFindFileForItem` is the
    app's own guard, and refuses an item with no DOI and no URL.
 
-One paper gets **two minutes for all three steps together**, not two minutes
+Two more steps were added after this, for the papers all three of these walk
+past with nothing to say: a title lookup and a page snapshot. See "A paper
+nothing names, read anyway" below.
+
+One paper gets **two minutes for all of the steps together**, not two minutes
 each, and every failure is logged and stepped over. The budget is the lesson
-from the arXiv back-off that once hung `/read` for an hour: three steps at two
+from the arXiv back-off that once hung `/read` for an hour: a few steps at two
 minutes, across the handful of papers a card names, runs past the ten minutes
 the CLI waits for a tool and takes the flow down with it. An item is worth
 keeping without a file, and the report says which ones those are.
@@ -1773,6 +1785,133 @@ their own projects, and all three were wrong before:
 - **The state is read for every project**, not just the chosen one, and the
   library links are reconciled per project -- otherwise a marker in a closed
   folder would be whatever it was when the paper was filed.
+
+## A paper nothing names, read anyway
+
+A conference sweep files a row that carries a title, some authors and a page on
+the venue's own site -- `icml.cc/virtual/2026/poster/61062` and nothing else.
+That is not a DOI and not a PDF, so `pdfUrlsFor` is empty and
+`canFindFileForItem` refuses before it starts: every step of `ensureItemFile`
+above walks past the paper with nothing to say, and the item lands as metadata
+with no pages. Measured on the dev library on 2026-12-10: 17 of 37 regular
+items had no PDF, and five of them were that day's sweep rows.
+
+Two steps were added to the end of `ensureItemFile` for them.
+
+### Finding the open-access copy by title
+
+Nearly every one of those papers has a preprint; the digest simply never
+learned its id. So when `lookupIdentifier(paper)` is null -- no arXiv id and no
+DOI anywhere in the row -- Paperly asks for the paper by title, and feeds what
+comes back into the PDF path that already works.
+
+**arXiv first**, with `ti:"<normalised title>"`: it is where these preprints
+are, an exact title hit there is the paper itself, and the id it hands back is
+the one `pdfUrlsFor` would have named all along. **Semantic Scholar second**,
+through `/graph/v1/paper/search/match`, whose whole job is this one question.
+Its `externalIds` is what carries the step -- checked against the live endpoint
+while this was built: the record for `PlugMem: …` came back right, with
+`externalIds.ArXiv` filled and `openAccessPdf` **empty**. An `openAccessPdf`
+URL is used when there is one, and nothing depends on there being one.
+
+A match that yields only a publisher's DOI yields no file. The only thing in
+the app that turns a bare DOI into a PDF is `addAvailableFile`, which reads the
+DOI off the item -- and writing an id this step *inferred* onto a field of the
+user's item is not something this surface does. It adds attachments and nothing
+else.
+
+**`10.48550/arXiv.…` is the exception that is not one.** That is arXiv's own
+DataCite prefix, so such a DOI *is* the arXiv id written another way, and
+`arxivIdFromDoi` reads it where the candidate is built -- so the candidate
+arrives with its `arxivId` filled and nothing downstream grows a second way of
+thinking about a DOI. Nothing is guessed about where a publisher keeps its
+files, which is the thing being refused. It was found by dry-running the rule
+against the live APIs on the five real sweep rows: four matched with an `ArXiv`
+key, and ProcMEM -- which arXiv's own title search misses entirely -- matched at
+Semantic Scholar with no `ArXiv` key at all and its id sitting in
+`DOI: 10.48550/arXiv.2602.01869`. Without this it would have been the one row of
+five still left with no file.
+
+**The match rule is in `titleLookup.ts`, it is strict, and the strictness is
+the feature.** Attaching the wrong paper's PDF is the one failure here the user
+cannot see: the item keeps its own title, authors and note, so the row still
+reads correctly and only the pages are somebody else's -- and then `read_pages`
+quotes it, a keynote is written from it, a claim cites it, and the lie is three
+steps downstream before anybody could notice. Against that, refusing a real
+match costs one item with no file, which is exactly where the paper already
+was. So the rule is an identity, not a threshold:
+
+1. **Normalised titles must be equal.** Case, accents, punctuation,
+   hyphenation and spacing go; `\p{L}` rather than `a-z`, so that α and β stay
+   two different things. Not a substring -- that would make "Chain-of-Thought
+   Prompting" match "Chain-of-Thought Prompting Is Not Reasoning" -- and not a
+   fuzzy score, because a score has a cut-off and a cut-off is a number
+   somebody would have to defend against every paper ever named after another.
+2. **A shared author surname**, when both sides name authors. Titles do
+   collide: a reply, a workshop version, two groups with the same pun. An
+   empty author list is "this source did not say", not "nobody wrote it".
+3. **Nothing shorter than eight normalised characters.** A short title is an
+   acronym, and acronyms are reused.
+
+A candidate that fails any part is dropped without a word. Two false negatives
+are accepted on purpose: a source that writes names in a different order
+("Huang Haoyu" against "Haoyu Huang") shares no surname and is refused, and so
+is a title in a script this cannot read letter by letter. Both cost a missing
+file and nothing else. `test/research/titleLookup.test.mjs` runs the rule
+against a recorded arXiv feed built to hold exactly the two near misses: one
+entry whose title is this paper's title plus "A Reply", sharing an author, so
+only the title rule can refuse it, and one entry carrying the title character
+for character with none of the authors, so only the author rule can. Both are
+ranked above the real paper in the feed.
+
+**One arXiv queue, not two.** `arxivGet` was lifted out of `arxiv_query` and
+exported for this, so the filing's title search goes through the same throttle
+and the same refusal count as a running flow's queries. arXiv's limit is per
+machine, not per feature: a filing racing a digest is the burst arXiv answers
+429 to, and it does so even at 3.5 s spacing (measured again on 2026-12-10).
+`researchService` hands `library.ts` its one `ScholarDependencies` object
+through `setScholarDependencies`, called from `initResearch` -- a setter and not
+an import, because `researchService` imports `library.ts` and the other
+direction would be a cycle. Unregistered, the step is skipped like any other.
+
+A 429 from either service is read as **"unknown"**, never as "there is no such
+paper": it is logged, the throttle is told to hold off, and the paper keeps the
+outcome it had. Semantic Scholar refused four of five keyless calls while this
+was measured, so that is the common case, not the rare one. The whole search is
+capped at 30 s out of the paper's own two-minute budget, so a back-off cannot
+eat the budget the snapshot still needs.
+
+### A snapshot, when no PDF can be had
+
+Last of all, when the item still has no file at all and the paper has a page:
+`importFromURL` with **no** `contentType`. That is a different code path from
+the one `attachPdf` uses -- Paperly looks the type up, finds `text/html`, and
+takes the HiddenBrowser route, a real page load with SingleFile. Zotero's
+reader opens `text/html` (`attachmentReaderType`), so the result is something
+the user can read inside Paperly rather than an item that only opens a browser.
+
+What it saves is the **landing page**, never a PDF link that just failed:
+`landingPageFor` turns an OpenReview `pdf?id=` back into its `forum?id=` page,
+refuses a `.pdf` URL outright, and falls back to an arXiv abstract page. The
+reason is measured: `openreview.net/pdf?id=…` answers **403** for every id,
+including public ICLR ones, with a 12,692-byte "please check that you are
+logged in" page. Saving that would file the error page under the paper's name.
+
+The attachment is called **"Page snapshot"** and not the paper's title, so that
+nobody opening it mistakes it for the paper. Its content type is `text/html`,
+so `hasFullTextFile` goes on answering false for it: the report's
+"Added, N with the PDF attached" count does not move, and the item gets the
+sentence `summarize` already writes for this case -- that `read_pages` will
+hand out sections of a saved page rather than the paper's own pages, and that
+it should be checked before a keynote is written from it. `hasReadableFile`,
+not `hasFullTextFile`, is what guards the step, because the identifier lookup's
+`saveAttachments` often leaves a snapshot of its own and a second copy of the
+same page is clutter in the user's library.
+
+ADR-0010 is the boundary around all of this: no scripted challenge solving, no
+borrowing the user's browser cookies, no stored OpenReview credentials. A site
+that wants a login gets a failed snapshot, logged and stepped over, and the
+user signs in themselves in a window of the app.
 
 ## TODO
 

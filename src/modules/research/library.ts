@@ -39,6 +39,7 @@ import {
   creatorFor,
   fieldsFor,
   itemTypeFor,
+  landingPageFor,
   lookupIdentifier,
   noteDate,
   paperIdentity,
@@ -47,6 +48,18 @@ import {
   tagsFor,
 } from "./libraryPlan";
 import type { KeptPaper } from "./libraryPlan";
+import { arxivGet, parseArxivAtom } from "./mcp/scholarSearchTools";
+import type { ScholarDependencies } from "./mcp/scholarSearchTools";
+import {
+  arxivCandidates,
+  arxivTitleUrl,
+  certainMatch,
+  filesForMatch,
+  s2MatchCandidates,
+  s2MatchUrl,
+  searchableTitle,
+} from "./titleLookup";
+import type { TitleCandidate } from "./titleLookup";
 
 export interface FiledPaper {
   paperId: string;
@@ -425,25 +438,41 @@ async function importByIdentifier(
   }
 }
 
+/** `Zotero.Attachments`, in the shape this file uses it. Untyped upstream. */
+interface AttachmentsApi {
+  importFromURL(options: Record<string, unknown>): Promise<Zotero.Item>;
+}
+
 /** One PDF from a link Paperly can name. True when it landed. */
 async function attachPdf(
   item: Zotero.Item,
   url: string,
   libraryID: number,
   timeoutMs: number,
+  title = "Preprint PDF",
 ): Promise<boolean> {
   try {
     await withTimeout(
-      (
-        Zotero.Attachments as unknown as {
-          importFromURL(options: Record<string, unknown>): Promise<Zotero.Item>;
-        }
-      ).importFromURL({
+      (Zotero.Attachments as unknown as AttachmentsApi).importFromURL({
         libraryID,
         url,
         parentItemID: item.id,
+        // Also the guard that lets Paperly try a link it is not certain of: with
+        // this content type the import goes through `downloadFile` with
+        // `enforceFileType`, which sniffs the bytes and deletes anything that is
+        // not really a PDF or an EPUB. A landing page cannot land here as pages.
         contentType: "application/pdf",
-        title: "Preprint PDF",
+        title,
+        // So the stored file is named the way the app's own "Find Available
+        // PDF" names it -- `getFileBaseNameFromItem`, giving
+        // "Author et al. - Year - Title.pdf" -- and not after the URL's last
+        // segment, which is how `https://arxiv.org/pdf/2604.06268` ends up on
+        // the shelf as "2604.pdf". This is not about looking tidy: a paper this
+        // surface filed should be indistinguishable from one the user added by
+        // hand. The decision stays the app's, not Paperly's: `importFromURL`
+        // asks `isRenameAllowedForType` first, so a user who turned
+        // `autoRenameFiles` off keeps the name the download came with.
+        renameIfAllowedType: true,
       }),
       timeoutMs,
       "The PDF download",
@@ -491,6 +520,211 @@ async function findAvailableFile(item: Zotero.Item, timeoutMs: number): Promise<
   }
 }
 
+/* ------------------------------------- the paper nobody gave an id for */
+
+let scholarDeps: (() => ScholarDependencies) | null = null;
+
+/**
+ * Where the arXiv queue comes from, handed in from outside.
+ *
+ * `researchService.ts` owns the one `ScholarDependencies` object the app has --
+ * the `fetchText` built on Zotero's HTTP stack, the Semantic Scholar key, the
+ * clock -- and it imports this file, so this file cannot import it back without
+ * a cycle. Hence a setter, called once at startup.
+ *
+ * It has to be that same object and not a second one built here. arXiv's rate
+ * limit is per caller: one request every three seconds, no bursts, and a 429
+ * when it feels crowded anyway (measured again on 2026-12-10, refused at 3.5 s
+ * spacing). The throttle and the refusal count in scholarSearchTools are keyed
+ * on the dependency object, so sharing the object is what puts a filing's title
+ * search in the same queue as a running flow's `arxiv_query` -- and what makes
+ * a 429 either of them collects slow the other one down. A second throttle
+ * would honour the interval twice over and still be a burst from arXiv's side.
+ *
+ * Unregistered -- a build where research never started -- the title search is
+ * simply skipped, like any other step here that cannot be taken.
+ */
+export function setScholarDependencies(source: () => ScholarDependencies): void {
+  scholarDeps = source;
+}
+
+/**
+ * How long the whole title search may take, out of the paper's own budget.
+ *
+ * Two requests, one of them behind a queue that may be holding arXiv off for
+ * minutes after a 429. The cap is what keeps that back-off from swallowing the
+ * budget the snapshot still needs: a refusal means "ask later", and later is
+ * the next paper, not this one.
+ */
+const TITLE_SEARCH_MS = 30_000;
+
+/** arXiv asked for one title. Null for no match, and for every refusal. */
+async function arxivTitleMatch(
+  paper: KeptPaper["paper"],
+  deps: ScholarDependencies,
+  timeoutMs: number,
+): Promise<TitleCandidate | null> {
+  const answer = await withTimeout(
+    arxivGet(arxivTitleUrl(paper.title), deps),
+    timeoutMs,
+    "The arXiv title search",
+  );
+  if (answer.status < 200 || answer.status >= 300) {
+    // A refusal is "unknown", never "there is no such paper". It is logged and
+    // dropped: the throttle has already been told to hold arXiv off, and the
+    // next paper in this card asks again or does not get the chance.
+    Zotero.debug(`Research Studio: arXiv title search answered HTTP ${answer.status}`);
+    return null;
+  }
+  return certainMatch(paper, arxivCandidates(parseArxivAtom(answer.text)));
+}
+
+/** Semantic Scholar's title-match endpoint. Null for no match or no answer. */
+async function s2TitleMatch(
+  paper: KeptPaper["paper"],
+  deps: ScholarDependencies,
+  timeoutMs: number,
+): Promise<TitleCandidate | null> {
+  const key = deps.s2ApiKey();
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (key) {
+    headers["x-api-key"] = key;
+  }
+  const answer = await withTimeout(
+    deps.fetchText(s2MatchUrl(paper.title), headers),
+    timeoutMs,
+    "The Semantic Scholar title match",
+  );
+  // 404 is its answer for "no title match", and 429 is the shared pool being
+  // busy -- measured on four of five keyless calls. Neither is a verdict about
+  // the paper, and neither is worth a second request inside one click.
+  if (answer.status < 200 || answer.status >= 300) {
+    Zotero.debug(`Research Studio: Semantic Scholar title match answered HTTP ${answer.status}`);
+    return null;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(answer.text);
+  } catch (error) {
+    Zotero.debug(`Research Studio: Semantic Scholar title match was not JSON: ${errorMessage(error)}`);
+    return null;
+  }
+  return certainMatch(paper, s2MatchCandidates(json));
+}
+
+/**
+ * The open-access copy of a paper the digest named by title alone, if one can
+ * be found and proved to be the same paper. True when a file landed.
+ *
+ * arXiv first: nearly every one of these rows is a conference paper with a
+ * preprint, an exact title hit there is the paper itself, and the id it hands
+ * back already has a working PDF path in this file. Semantic Scholar second,
+ * for the papers that are not on arXiv -- its match endpoint answers the one
+ * question being asked, and the ids in `externalIds` are what carry it, since
+ * `openAccessPdf` is often empty even when the record is right.
+ *
+ * The match rule is in titleLookup.ts and it is strict: normalised-equal titles
+ * and a shared author surname. A wrong file here would be a lie the user cannot
+ * see, so a candidate that is not certainly the same paper is dropped in
+ * silence and the paper keeps the outcome it already had.
+ */
+async function attachByTitle(
+  item: Zotero.Item,
+  paper: KeptPaper["paper"],
+  libraryID: number,
+  left: () => number,
+): Promise<boolean> {
+  const deps = scholarDeps?.();
+  if (!deps || !searchableTitle(paper.title)) {
+    return false;
+  }
+  // The cap is on the search, not on each request: two sources at thirty
+  // seconds each would be a minute of the paper's two.
+  const searchUntil = Date.now() + TITLE_SEARCH_MS;
+  const cap = () => Math.min(left(), searchUntil - Date.now());
+  let match: TitleCandidate | null = null;
+  for (const ask of [arxivTitleMatch, s2TitleMatch]) {
+    if (match || cap() <= 0) {
+      break;
+    }
+    try {
+      match = await ask(paper, deps, cap());
+    } catch (error) {
+      // A timeout or a dead connection: one source being out is not a reason
+      // to skip the other, and neither is a reason to fail the filing.
+      Zotero.debug(`Research Studio: title search failed: ${errorMessage(error)}`);
+    }
+  }
+  if (!match) {
+    return false;
+  }
+  for (const file of filesForMatch(match)) {
+    if (left() <= 0) {
+      return false;
+    }
+    if (await attachPdf(item, file.url, libraryID, left(), file.title)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* ------------------------------------------- the page, when there is no PDF */
+
+/**
+ * What the snapshot attachment is called.
+ *
+ * Not the paper's title, and nothing that could be read as the paper itself: an
+ * item whose only child is called "Page snapshot" tells the truth about what
+ * the user is about to open. `hasFullTextFile` goes on answering false for it,
+ * because its content type is `text/html` and not a PDF -- so the report's
+ * "N with the PDF attached" count does not move, and the snapshot gets the
+ * sentence of its own that `summarize` already writes for it.
+ */
+const SNAPSHOT_TITLE = "Page snapshot";
+
+/**
+ * The paper's landing page, saved into the library. True when it landed.
+ *
+ * `importFromURL` with no `contentType` is a different code path from the one
+ * `attachPdf` uses: Paperly looks the type up, finds `text/html`, and takes the
+ * HiddenBrowser route -- a real page load with SingleFile, which is also the
+ * only way a page that needs scripts to render saves as anything. The reader in
+ * the app opens `text/html` (`attachmentReaderType`), so the result is a paper
+ * the user can read inside Paperly instead of an item that only opens a
+ * browser.
+ *
+ * It is the last step and the least Paperly can do: a landing page is mostly
+ * the abstract, which is why the report names these items separately and the
+ * flows are told not to write a keynote from one.
+ */
+async function attachSnapshot(
+  item: Zotero.Item,
+  url: string,
+  libraryID: number,
+  timeoutMs: number,
+): Promise<boolean> {
+  try {
+    await withTimeout(
+      (Zotero.Attachments as unknown as AttachmentsApi).importFromURL({
+        libraryID,
+        url,
+        parentItemID: item.id,
+        title: SNAPSHOT_TITLE,
+      }),
+      timeoutMs,
+      "The page snapshot",
+    );
+    return true;
+  } catch (error) {
+    // Logged and stepped over, like every other step here. A site that wants a
+    // login, a page that will not load: the item is still worth keeping, and
+    // the next paper in the card must not pay for this one.
+    Zotero.logError(error as Error);
+    return false;
+  }
+}
+
 /**
  * Makes sure the paper can actually be read, whichever way the item got here.
  *
@@ -500,6 +734,12 @@ async function findAvailableFile(item: Zotero.Item, timeoutMs: number): Promise<
  * nothing further -- no link, no resolver -- because the metadata path was the
  * only one that ever asked for a file. An item with no pages is not a paper
  * for `reader`, `/read` or `/ideate`; it is a row that looks like one.
+ *
+ * The steps run in the order their answers can be trusted: every link Paperly
+ * can name, then the app's own "Find Available PDF", then an open-access copy
+ * found by title when nothing names this paper at all, and -- failing all of
+ * that -- a snapshot of its landing page, so the item opens in Paperly rather
+ * than in a browser. They share one budget, not one each.
  *
  * Additive, like everything else here: it adds an attachment and touches no
  * field, no tag and no file the user already had.
@@ -523,8 +763,29 @@ export async function ensureItemFile(item: Zotero.Item, paper: KeptPaper["paper"
       return;
     }
   }
-  if (left() > 0) {
-    await findAvailableFile(item, left());
+  if (left() > 0 && (await findAvailableFile(item, left()))) {
+    return;
+  }
+  // Only when nothing names this paper to the outside world. A paper with an
+  // arXiv id or a DOI has already had every step above aimed at it, and the
+  // answer was no; asking a search service to find it by title again would be
+  // the same question with a weaker way of answering it. A conference row with
+  // a venue page and nothing else is the case this is for, and it is the one
+  // where the steps above cost almost nothing: `pdfUrlsFor` is empty and
+  // `canFindFileForItem` refuses at once, so the budget is nearly whole.
+  if (!lookupIdentifier(paper) && left() > 0 && (await attachByTitle(item, paper, libraryID, left))) {
+    return;
+  }
+  // Last: a page, so that the item opens in Paperly rather than in a browser.
+  // `hasReadableFile`, not `hasFullTextFile`, is the question here -- the
+  // identifier lookup's `saveAttachments` often leaves a snapshot of its own,
+  // and a second copy of the same page is clutter in the user's library.
+  if (hasReadableFile(item)) {
+    return;
+  }
+  const page = landingPageFor(paper);
+  if (page && left() > 0) {
+    await attachSnapshot(item, page, libraryID, left());
   }
 }
 

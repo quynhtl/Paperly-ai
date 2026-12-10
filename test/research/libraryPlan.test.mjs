@@ -6,6 +6,7 @@ import {
   creatorFor,
   fieldsFor,
   itemTypeFor,
+  landingPageFor,
   lookupIdentifier,
   noteDate,
   paperIdentity,
@@ -188,6 +189,50 @@ test("an arXiv paper with a PDF link of its own gets both, best first", () => {
     pdfUrlsFor(paper({ url: "https://example.org/mirror/2611.02612.pdf" })),
     ["https://arxiv.org/pdf/2611.02612", "https://example.org/mirror/2611.02612.pdf"],
   );
+});
+
+/* ------------------------------------------------------- landing page */
+
+test("the page to snapshot is a page, never the PDF link that just failed", () => {
+  // The five rows this was built for: a conference sweep saves the venue's own
+  // page, which is not a PDF and not a DOI, and is the only readable thing
+  // Paperly can get for the paper.
+  assert.equal(
+    landingPageFor(
+      paper({
+        source: "openreview",
+        sourceId: "s1",
+        url: "https://icml.cc/virtual/2026/poster/61062",
+      }),
+    ),
+    "https://icml.cc/virtual/2026/poster/61062",
+  );
+  // OpenReview answers 403 to `pdf?id=` for every id (measured 2026-12-10), so
+  // saving that URL would store the "please log in" page under the paper's
+  // item. The forum page is what a person would have opened.
+  assert.equal(
+    landingPageFor(paper({ source: "openreview", sourceId: "xYz123", url: "https://openreview.net/pdf?id=xYz123" })),
+    "https://openreview.net/forum?id=xYz123",
+  );
+  assert.equal(
+    landingPageFor(paper({ source: "openreview", sourceId: "xYz123", url: "https://openreview.net/forum?id=xYz123" })),
+    "https://openreview.net/forum?id=xYz123",
+  );
+});
+
+test("an arXiv paper falls back to its abstract page, and a nameless one to nothing", () => {
+  assert.equal(landingPageFor(paper()), "http://arxiv.org/abs/2611.02612");
+  // A `.pdf` URL is the one thing that is not a landing page: it has already
+  // been tried as a PDF by the time this is asked.
+  assert.equal(
+    landingPageFor(paper({ url: "https://example.org/mirror/2611.02612.pdf" })),
+    "https://arxiv.org/abs/2611.02612",
+  );
+  assert.equal(
+    landingPageFor(paper({ source: "manual", sourceId: "m1", url: "https://example.org/papers/thing.pdf" })),
+    "",
+  );
+  assert.equal(landingPageFor(paper({ source: "manual", sourceId: "m1", url: "" })), "");
 });
 
 /* ---------------------------------------------------------- item type */

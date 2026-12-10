@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "paperId": "4b1e8a0d7c2f9e6a5b3d1c8f7a2e4b6d9c0f1a3e",
+      "title": "ProcMEM: Learning Reusable Procedural Memory from Experience via Non-Parametric PPO for LLM Agents",
+      "matchScore": 203.88142,
+      "externalIds": {
+        "DOI": "10.48550/arXiv.2602.01869",
+        "CorpusId": 279930114
+      },
+      "openAccessPdf": null,
+      "authors": [
+        { "authorId": "2184402", "name": "Haoyu Huang" },
+        { "authorId": "1744901", "name": "Mei-Ling Chen" }
+      ]
+    }
+  ]
+}

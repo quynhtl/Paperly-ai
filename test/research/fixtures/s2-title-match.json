@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "paperId": "9f3c7c6a1b4d5e2f8a0b1c2d3e4f5a6b7c8d9e0f",
+      "title": "PlugMem: A Task-Agnostic Plugin Memory Module for LLM Agents",
+      "matchScore": 184.21741,
+      "externalIds": {
+        "ArXiv": "2603.03296",
+        "CorpusId": 277412903
+      },
+      "openAccessPdf": {
+        "url": "",
+        "status": "CLOSED"
+      },
+      "authors": [
+        { "authorId": "2271049", "name": "Zhong-Wei Xie" },
+        { "authorId": "1998811", "name": "Haoyu Huang" },
+        { "authorId": "3310277", "name": "N. Krishnamurthy" }
+      ]
+    }
+  ]
+}

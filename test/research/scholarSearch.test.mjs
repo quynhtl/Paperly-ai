@@ -17,6 +17,7 @@ import {
   ARXIV_BACKOFF_MAX_MS,
   arxivBackoffMs,
   arxivFailure,
+  arxivGet,
   openreviewFailure,
   retryAfterMs,
   parseArxivAtom,
@@ -685,6 +686,40 @@ test("a 429 makes the next arXiv call wait, without the model asking it to", asy
     sleptAfter - sleptBefore >= 40000,
     `second call waited ${sleptAfter - sleptBefore}ms, expected at least 40000`,
   );
+});
+
+test("filing a paper and running a flow stand in the same arXiv queue", async () => {
+  // library.ts looks a paper up by title while filing it, through arxivGet.
+  // arXiv's limit is per machine, not per feature, so a 429 collected by the
+  // filing has to slow a flow's own query down, and the interval has to be
+  // kept across the two. A second throttle would honour three seconds twice
+  // and still be a burst from arXiv's side.
+  const clock = fakeClock();
+  const answers = [{ status: 429, text: "", retryAfter: "60" }, { status: 200, text: fixture("arxiv-query.atom") }];
+  let call = 0;
+  const d = {
+    fetchText: async () => answers[Math.min(call++, answers.length - 1)],
+    s2ApiKey: () => "",
+    now: clock.now,
+    sleep: clock.sleep,
+    version: "0.9.40",
+  };
+
+  const refused = await arxivGet("https://export.arxiv.org/api/query?search_query=ti%3A%22x%22", d);
+  assert.equal(refused.status, 429);
+  // The caller is told what the throttle was given, so it can say so.
+  assert.equal(refused.waitMs, 60000);
+
+  const sleptBefore = clock.sleeps.reduce((a, b) => a + b, 0);
+  const answered = await callScholarSearchTool("arxiv_query", { categories: ["cs.CL"] }, d);
+  const sleptAfter = clock.sleeps.reduce((a, b) => a + b, 0);
+  assert.equal(answered.isError, undefined);
+  assert.ok(
+    sleptAfter - sleptBefore >= 60000,
+    `the flow's query waited ${sleptAfter - sleptBefore}ms for the filing's refusal, expected at least 60000`,
+  );
+  // And the answer cleared the strikes for both of them.
+  assert.equal((await arxivGet("https://export.arxiv.org/api/query?x", d)).waitMs, 0);
 });
 
 test("an answer clears the strikes, so a later refusal starts over", async () => {
