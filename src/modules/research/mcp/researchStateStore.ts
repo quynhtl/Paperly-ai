@@ -87,6 +87,10 @@ export const RESEARCH_MIGRATIONS: string[] = [
   // Before this, the corpus knew a paper was in the library but not which item
   // it was, so nothing could ask `reader` to read it.
   `ALTER TABLE papers ADD COLUMN item_key TEXT NOT NULL DEFAULT ''`,
+  // How the venue presented the paper: "oral@ICML 2026". Before this, a sweep's
+  // decision lived only on the candidate row, so it vanished from a kept paper
+  // as soon as the next run scored something else.
+  `ALTER TABLE papers ADD COLUMN label TEXT NOT NULL DEFAULT ''`,
 ];
 
 export function alreadyApplied(message: string): boolean {
@@ -111,6 +115,7 @@ export const RESEARCH_SCHEMA: string[] = [
     title TEXT NOT NULL,
     authors TEXT NOT NULL,
     venue TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
     year INTEGER,
     published TEXT NOT NULL DEFAULT '',
     added_to_library INTEGER NOT NULL DEFAULT 0,
@@ -233,6 +238,10 @@ export const RESEARCH_SCHEMA: string[] = [
     PRIMARY KEY (project_id, flow, run_at)
   )`,
   `CREATE INDEX IF NOT EXISTS scoring_runs_project ON scoring_runs (project_id, run_at)`,
+  // How much of a venue a project has seen, and with which words. A sweep
+  // reads a slice of a conference -- `venue_program` filters on words and has
+  // no cursor -- so without this the next sweep cannot tell which words are
+  // already spent, and the window cannot say 33 of 6644.
   // The user's verdict on one paper, not a history: a later keep replaces an
   // earlier drop, and S2 wants the current answer.
   `CREATE TABLE IF NOT EXISTS feedback (
@@ -334,6 +343,8 @@ export function cosine(a: number[], b: number[]): number {
   }
   return dot / Math.sqrt(normA * normB);
 }
+
+/** One venue's sweep record, with a corrupt word list read as none. */
 
 /* ------------------------------------------------------------------ json */
 
@@ -471,6 +482,7 @@ function paperFrom(row: Row): PaperRecord {
     title: String(row.title ?? ""),
     authors: listFrom(row.authors),
     venue: String(row.venue ?? ""),
+    label: String(row.label ?? ""),
     year: row.year === null || row.year === undefined ? null : Number(row.year),
     published: String(row.published ?? ""),
     addedToLibrary: Number(row.added_to_library) || 0,
@@ -684,8 +696,8 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
     // did know: the sources differ in what they report about the same paper.
     const published = paper.published ?? (existing ? String(existing.published ?? "") : "");
     await run(
-      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, year, published, added_to_library, item_key, url)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `REPLACE INTO papers (id, project_id, source, source_id, title, authors, venue, label, year, published, added_to_library, item_key, url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         id,
         projectId,
@@ -694,6 +706,9 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
         paper.title,
         toJson(paper.authors ?? []),
         paper.venue ?? "",
+        // A rescore that knows nothing about the venue must not wipe a label an
+        // earlier sweep wrote, exactly as it must not wipe the publication date.
+        paper.label ?? (existing ? String(existing.label ?? "") : ""),
         year,
         published,
         existing ? Number(existing.added_to_library) || 0 : 0,
@@ -1059,6 +1074,21 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       const params = since ? [projectId, since] : [projectId];
       return (await rows(sql, params)).map(candidateFrom);
     },
+
+    /* ------------------------------------------------------ venue sweeps */
+
+    /**
+     * Records what a sweep learned about a venue: the venue's own totals, and
+     * the words this sweep spent looking.
+     *
+     * The counts are overwritten and the words are added to. A venue's totals
+     * are a fact about the conference, so the newest reading wins; the words
+     * are a history of what has been tried, and a sweep that forgot the
+     * earlier ones would send the next one over the same ground. Counts of 0
+     * are taken as "this sweep did not say" and leave what is stored alone --
+     * losing 6644 because one run could not read the first line is worse than
+     * having no number at all.
+     */
 
     /**
      * One run only. A candidate is one paper's score in one scoring run, and

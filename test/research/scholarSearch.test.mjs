@@ -18,6 +18,8 @@ import {
   arxivBackoffMs,
   arxivFailure,
   openreviewFailure,
+  clearVenueCache,
+  VENUE_CACHE_MS,
   retryAfterMs,
   parseArxivAtom,
   qualityFromLabel,
@@ -52,8 +54,8 @@ function fakeFetch(routes) {
   const calls = [];
   return {
     calls,
-    async fetchText(url, headers) {
-      calls.push({ url, headers });
+    async fetchText(url, headers, options) {
+      calls.push({ url, headers, options });
       for (const [match, answer] of Object.entries(routes)) {
         if (url.includes(match)) {
           if (typeof answer === "function") {
@@ -466,6 +468,162 @@ test("hf_daily never breaks a digest", async () => {
   assert.match(empty.text, /empty today/);
 });
 
+/* -------------------------------------------------------- venue program */
+
+const venueRoutes = {
+  "orals-posters.json": { status: 200, text: fixture("venue-program.json") },
+  "abstracts.json": { status: 200, text: fixture("venue-abstracts.json") },
+  "2026.acl.xml": { status: 200, text: fixture("venue-anthology.xml") },
+};
+
+test("a venue sweep answers with the venue's own decision on every row", async () => {
+  clearVenueCache();
+  const http = deps(venueRoutes);
+  const result = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http);
+  assert.equal(result.isError, undefined);
+  // The headline a sweep reports: the whole venue, counted.
+  assert.match(result.text, /ICML 2026 — 6 accepted papers: 2 oral, 2 spotlight, 2 poster/);
+  assert.match(result.text, /label: oral@ICML 2026/);
+  assert.match(result.text, /label: spotlight@ICML 2026/);
+  assert.match(result.text, /the venue said: Accept \(spotlight\)/);
+  assert.match(result.text, /venue:icml-2026-66328/);
+  assert.match(result.text, /memory survives a long run/);
+  assert.match(result.text, /3 of 6 papers match/);
+  // The sweep has to be told to carry the label, or it will summarise it away.
+  assert.match(result.text, /label` copied exactly/);
+  assert.ok(!result.text.includes("Veda"), "a paper that matches nothing is not shown");
+});
+
+test("the program is fetched once per venue, with a timeout the big ones need", async () => {
+  clearVenueCache();
+  const http = deps(venueRoutes);
+  await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http);
+  const first = http.calls.length;
+  assert.equal(first, 2, "the program and its abstracts");
+  assert.ok(
+    http.calls.every((call) => call.options?.timeoutMs >= 120000),
+    "a 22.7 MB program does not arrive in 30 seconds",
+  );
+
+  // A second question about the same venue is answered from what was read.
+  const again = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["diffusion"] }, http);
+  assert.equal(http.calls.length, first, "no second fetch");
+  assert.match(again.text, /Veda: Scalable Video Diffusion/);
+
+  // Six hours later it is read again: a venue adds papers after it announces.
+  http.clock.advance(VENUE_CACHE_MS + 1);
+  await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http);
+  assert.equal(http.calls.length, first + 2);
+});
+
+test("a sweep still runs when the abstracts file is the thing that failed", async () => {
+  clearVenueCache();
+  const http = deps({ ...venueRoutes, "abstracts.json": { status: 503, text: "busy" } });
+  const result = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http);
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /abstracts file answered HTTP 503/);
+  assert.match(result.text, /titles and keywords only/);
+  assert.match(result.text, /label: oral@ICML 2026/);
+});
+
+test("the Anthology's rows say they are volumes, not talks", async () => {
+  clearVenueCache();
+  const result = await callScholarSearchTool("venue_program", { venue: "ACL 2026", match: ["agent"] }, deps(venueRoutes));
+  assert.match(result.text, /label: long@ACL 2026/);
+  assert.match(result.text, /ACL publishes no oral\/poster decision/);
+  // One file, with the abstracts already in it.
+  assert.match(result.text, /searches for proofs/);
+});
+
+test("titles for every match beat abstracts for a handful", async () => {
+  // The first in-app sweep asked for 100 rows and got seven, because an
+  // abstract and a keyword list cost more than the rest of a row together and
+  // the answer is capped at 4000 characters. The scout read the cut as the
+  // tool refusing to answer and called it eight times with different words.
+  clearVenueCache();
+  const many = {
+    count: 40,
+    next: null,
+    previous: null,
+    results: Array.from({ length: 40 }, (unused, index) => ({
+      id: 70000 + index,
+      name: `Agentic memory, paper number ${index + 1} of a long program`,
+      eventtype: index === 0 ? "Oral" : "Poster",
+      decision: "Accept (regular)",
+      keywords: ["agents", "memory", "tool use", "planning"],
+      virtualsite_url: `/virtual/2026/poster/${70000 + index}`,
+      authors: [{ fullname: "Ada Lovelace" }, { fullname: "Alan Turing" }],
+    })),
+  };
+  const abstracts = Object.fromEntries(
+    many.results.map((row) => [String(row.id), "What an agent remembers, and for how long. ".repeat(6)]),
+  );
+  const http = deps({
+    "orals-posters.json": { status: 200, text: JSON.stringify(many) },
+    "abstracts.json": { status: 200, text: JSON.stringify(abstracts) },
+  });
+
+  const all = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["agentic memory"], limit: 40 },
+    http,
+  );
+  assert.ok(!all.text.includes("What an agent remembers"), "the abstracts gave way to the titles");
+  assert.match(all.text, /Abstracts and keywords are left out/);
+  assert.match(all.text, /only: "oral\+spotlight"/);
+  // The rows are held to RESULT_LIMIT; the notes under them are short and sit
+  // outside that budget, as they do for every tool here.
+  assert.ok(all.text.length <= 5000, `one answer, not ${all.text.length} characters`);
+
+  // 4000 characters is the cap on an MCP answer, so a venue of thousands is
+  // never listed whole. What matters is that the answer counts the rows it
+  // prints, and the live sweep's did not: it said "40 shown" over 13 rows.
+  const titles = all.text.match(/label: /g).length;
+  assert.ok(titles >= 15, `${titles} titles fit`);
+  assert.match(all.text, new RegExp(`40 of 40 papers match; ${titles} shown`));
+  assert.match(all.text, new RegExp(`${40 - titles} more rows matched than this answer has room for`));
+  assert.match(all.text, /a smaller `limit` shows you fewer of the venue, not more of it/);
+  assert.ok(!all.text.includes("were cut to keep this answer short"), "counted once, not twice");
+
+  // Narrow it and the abstracts come back whole.
+  const few = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["paper number 7 of"], limit: 40 },
+    http,
+  );
+  assert.match(few.text, /What an agent remembers/);
+  assert.match(few.text, /keywords: agents, memory/);
+  assert.ok(!few.text.includes("Abstracts and keywords are left out"));
+  assert.ok(!few.text.includes("cut short"));
+
+  // In between: eleven rows, which is too many for a full abstract each and
+  // too few to be worth stripping to titles. They get the room that is left.
+  const some = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["number 1"], limit: 40 },
+    http,
+  );
+  assert.match(some.text, /11 of 40 papers match; 11 shown/);
+  assert.match(some.text, /What an agent remembers/);
+  assert.match(some.text, /The abstracts are cut short/);
+  assert.ok(!some.text.includes("keywords: agents"), "the keywords paid for the abstracts");
+  assert.ok(some.text.length <= 5000, `one answer, not ${some.text.length} characters`);
+
+});
+
+test("a venue nobody can read is reported, and nothing is swept in its place", async () => {
+  clearVenueCache();
+  const aaai = await callScholarSearchTool("venue_program", { venue: "AAAI 2026" }, deps(venueRoutes));
+  assert.equal(aaai.isError, true);
+  assert.match(aaai.text, /403/);
+
+  // The year that has not happened: a 404 on the program, not an empty sweep.
+  const missing = await callScholarSearchTool("venue_program", { venue: "ICML 2031" }, deps({}));
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /Check the year/);
+  assert.match(missing.text, /Do not sweep a different venue/i);
+});
+
 /* -------------------------------------------------------------- dispatch */
 
 test("every declared tool is dispatched, and nothing else is", async () => {
@@ -476,6 +634,8 @@ test("every declared tool is dispatched, and nothing else is", async () => {
     "/author/": { status: 200, text: fixture("s2-author-papers.json") },
     "api2.openreview.net": { status: 200, text: fixture("openreview-notes.json") },
     "daily_papers": { status: 200, text: fixture("hf-daily.json") },
+    "orals-posters.json": { status: 200, text: fixture("venue-program.json") },
+    "abstracts.json": { status: 200, text: fixture("venue-abstracts.json") },
   };
   const args = {
     arxiv_query: { categories: ["cs.LG"] },
@@ -484,6 +644,7 @@ test("every declared tool is dispatched, and nothing else is", async () => {
     s2_citations: { id: "arXiv:1" },
     s2_author_papers: { authorId: "1" },
     openreview_venue: { venueId: "ICLR.cc/2026/Conference" },
+    venue_program: { venue: "ICML 2026" },
     hf_daily: {},
   };
   assert.deepEqual(

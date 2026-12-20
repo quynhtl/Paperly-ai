@@ -72,7 +72,7 @@ export const FLOW_GROUPS: { id: FlowGroupId; flows: FlowId[] }[] = [
 export type ClaimStatus = "proposed" | "verified" | "flagged";
 export type IdeaStatus = "proposed" | "chosen" | "dead";
 export type ExperimentStatus = "planned" | "running" | "done" | "failed";
-export type PaperSource = "arxiv" | "s2" | "openreview" | "hf" | "library" | "manual";
+export type PaperSource = "arxiv" | "s2" | "openreview" | "venue" | "hf" | "library" | "manual";
 
 export interface ProjectBudget {
   /** Soft ceiling per flow, in thousands of tokens; 0 means no ceiling. */
@@ -122,6 +122,18 @@ export interface PaperRecord {
   authors: string[];
   /** Where it appeared: "arXiv", "ICLR 2027", "NeurIPS 2026 Datasets"… */
   venue: string;
+  /**
+   * How the venue itself presented it: "oral@ICML 2026", "spotlight@NeurIPS
+   * 2026", "long@ACL 2026". Empty for anything that was not swept from a
+   * venue's own program.
+   *
+   * It lives on the paper and not only on the candidate row because a
+   * candidate belongs to one scoring run: once the run is over, a paper the
+   * user kept would otherwise be a title with no sign that a venue gave it a
+   * talk. Paperly never writes this into the user's Zotero item -- it stays in
+   * the research state, where the window draws it.
+   */
+  label: string;
   year: number | null;
   /**
    * When it was published, as far as the source said: "2026-11-29", "2026-11"

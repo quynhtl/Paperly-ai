@@ -1,0 +1,112 @@
+{
+ "count": 7,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 66328,
+   "name": "Omni-Perception Policy Optimization for Agent Memory",
+   "eventtype": "Oral",
+   "decision": "Accept (spotlight)",
+   "keywords": [
+    "agents",
+    "memory"
+   ],
+   "virtualsite_url": "/virtual/2026/oral/66328",
+   "authors": [
+    {
+     "fullname": "Zhiyuan Han",
+     "institution": "USTC"
+    },
+    {
+     "fullname": "Beier Zhu"
+    }
+   ]
+  },
+  {
+   "id": 66333,
+   "name": "AgentConductor: Topology Evolution for Tool Use",
+   "eventtype": "Poster",
+   "decision": "Accept (spotlight)",
+   "keywords": [
+    "tool use"
+   ],
+   "virtualsite_url": "/virtual/2026/poster/66333",
+   "authors": [
+    {
+     "fullname": "Mei Lin"
+    }
+   ]
+  },
+  {
+   "id": 66340,
+   "name": "Veda: Scalable Video Diffusion",
+   "eventtype": "Poster",
+   "decision": "Accept (regular)",
+   "keywords": [
+    "diffusion"
+   ],
+   "virtualsite_url": "/virtual/2026/poster/66340",
+   "authors": [
+    {
+     "fullname": "Ana Ruiz"
+    }
+   ]
+  },
+  {
+   "id": 66341,
+   "name": "Planning Horizons in Long-Running Agents",
+   "eventtype": "Spotlight",
+   "decision": "Accept Poster",
+   "keywords": [
+    "agents",
+    "planning"
+   ],
+   "virtualsite_url": "/virtual/2026/poster/66341",
+   "authors": [
+    {
+     "fullname": "Tomas Novak"
+    }
+   ]
+  },
+  {
+   "id": 66342,
+   "name": "A Benchmark Nobody Asked For",
+   "eventtype": "Poster",
+   "decision": null,
+   "keywords": [],
+   "virtualsite_url": "/virtual/2026/poster/66342",
+   "authors": []
+  },
+  {
+   "id": 66350,
+   "name": "Twice Scheduled: A Paper in Two Rooms",
+   "eventtype": "Poster",
+   "decision": "Accept (poster)",
+   "keywords": [
+    "scheduling"
+   ],
+   "virtualsite_url": "/virtual/2026/poster/66350",
+   "authors": [
+    {
+     "fullname": "Ina Weber"
+    }
+   ]
+  },
+  {
+   "id": 66351,
+   "name": "Twice Scheduled: A Paper in Two Rooms",
+   "eventtype": "Oral",
+   "decision": "Accept (oral)",
+   "keywords": [
+    "scheduling"
+   ],
+   "virtualsite_url": "/virtual/2026/oral/66351",
+   "authors": [
+    {
+     "fullname": "Ina Weber"
+    }
+   ]
+  }
+ ]
+}

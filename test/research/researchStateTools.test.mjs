@@ -420,6 +420,8 @@ test("write_candidates takes a whole run and reports each paper's id", async () 
     source: "arxiv",
     sourceId: "2501.00000",
     title: "Paper 0",
+    // The row's label is the paper's too: a run ends, the paper stays.
+    label: "preprint",
     authors: ["A. Author"],
     venue: "",
     year: 2025,

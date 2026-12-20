@@ -74,7 +74,7 @@ const APPROVAL_KIND_NAMES: ApprovalKind[] = [
 const CLAIM_STATUS_NAMES: ClaimStatus[] = ["proposed", "verified", "flagged"];
 const IDEA_STATUS_NAMES: IdeaStatus[] = ["proposed", "chosen", "dead"];
 const EXPERIMENT_STATUS_NAMES: ExperimentStatus[] = ["planned", "running", "done", "failed"];
-const PAPER_SOURCE_NAMES: PaperSource[] = ["arxiv", "s2", "openreview", "hf", "library", "manual"];
+const PAPER_SOURCE_NAMES: PaperSource[] = ["arxiv", "s2", "openreview", "venue", "hf", "library", "manual"];
 
 /* ------------------------------------------------------------- arguments */
 
@@ -257,6 +257,10 @@ function paperFrom(source: Record<string, unknown>, what: string) {
     title: fieldText(source, "title", what),
     authors: source.authors === undefined || source.authors === null ? [] : asStringList(source.authors, `${what}.authors`),
     venue: trimmed(source.venue),
+    // The same `label` the candidate row carries ("oral@ICML 2026"), kept on
+    // the paper as well. A candidate belongs to one run; the paper outlives it,
+    // and a venue's decision is the paper's, not the run's.
+    label: trimmed(source.label),
     // A date carries the year, so a model that gives one need not give both.
     year:
       typeof year === "number" && Number.isFinite(year)
@@ -417,7 +421,7 @@ const PAPER_FIELDS = {
   source: {
     type: "string",
     enum: PAPER_SOURCE_NAMES,
-    description: "Where the paper was found: arxiv, s2, openreview, hf, library or manual.",
+    description: "Where the paper was found: arxiv, s2, openreview, venue (a conference's own program), hf, library or manual.",
   },
   source_id: { type: "string", description: "That source's own id, e.g. an arXiv id or an S2 paper id." },
   title: { type: "string", description: "The paper's title." },
@@ -719,7 +723,8 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     title: "Write a digest's scores",
     description:
       "Saves one scoring run: for each paper a total score, its relevance, quality and signal parts, the reason in one " +
-      "sentence, and a label such as \"preprint\" or \"accepted@ICLR 2027\". Papers that are new are recorded as you go. " +
+      "sentence, and a label such as \"preprint\", \"accepted@ICLR 2027\" or \"oral@ICML 2026\". The label is kept on the " +
+      "paper too, so a venue's decision survives the run that found it. Papers that are new are recorded as you go. " +
       "This is what the digest in the studio window draws; write every paper you scored, not only the winners.",
     inputSchema: {
       type: "object",
@@ -1601,15 +1606,14 @@ async function run(
       return { text: `Recorded this run of ${flow} on project ${id}.` };
     }
 
-    /* ---------------------------------------------------------- papers */
-
     case "upsert_paper": {
       const id = project();
       const paper = await store.upsertPaper(id, paperFrom(args, "paper"));
       return {
         text:
           `Paper ${paper.id} — ${paper.title}${paper.year ? ` (${paper.year})` : ""}\n` +
-          `Source: ${paper.source}:${paper.sourceId}${paper.venue ? `, ${paper.venue}` : ""}\n` +
+          `Source: ${paper.source}:${paper.sourceId}${paper.venue ? `, ${paper.venue}` : ""}` +
+          `${paper.label ? ` [${paper.label}]` : ""}\n` +
           `${
             paper.addedToLibrary
               ? `Already in the user's library${paper.itemKey ? ` as item ${paper.itemKey}` : ""}.`
@@ -1665,7 +1669,7 @@ async function run(
         const paper = answer.paper;
         return {
           text:
-            `${paper.id} is now ${paper.source}:${paper.sourceId} — ${cap(paper.title, 160)}` +
+            `${paper.id} is now ${paper.source}:${paper.sourceId}${paper.label ? ` [${paper.label}]` : ""} — ${cap(paper.title, 160)}` +
             `${paper.venue ? ` (${paper.venue}` : ""}${paper.venue && paper.published ? `, ${paper.published}` : ""}` +
             `${paper.venue ? ")" : paper.published ? ` (${paper.published})` : ""}`,
         };

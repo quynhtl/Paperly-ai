@@ -1,0 +1,34 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<collection id="2026.acl">
+  <volume id="long" type="proceedings">
+    <meta><booktitle>Proceedings of the 64th Annual Meeting of the ACL (Volume 1: Long Papers)</booktitle></meta>
+    <paper id="3">
+      <title>Discover and Prove: Agentic Theorem Proving in <fixed-case>L</fixed-case>ean 4</title>
+      <author><first>Chengwu</first><last>Liu</last></author>
+      <author><first>Yichun</first><last>Yin</last><affiliation>Huawei</affiliation></author>
+      <abstract>An open-source agent that searches for proofs and checks them, with tool use throughout.</abstract>
+      <url>2026.acl-long.3</url>
+    </paper>
+    <paper id="4">
+      <title>Reading Long Documents Without Reading Them</title>
+      <author><first>Mei</first><last>Lin</last></author>
+      <abstract>Summaries everyone can understand, and what they lose.</abstract>
+      <url>2026.acl-long.4</url>
+    </paper>
+  </volume>
+  <volume id="short" type="proceedings">
+    <meta><booktitle>Volume 2: Short Papers</booktitle></meta>
+    <paper id="11">
+      <title>A Short Note on Agent Memory</title>
+      <author><first>Ana</first><last>Ruiz</last></author>
+      <abstract>Memory in agents, briefly.</abstract>
+      <url>2026.acl-short.11</url>
+    </paper>
+    <paper id="12">
+      <title>A Paper the Anthology Filed With a DOI and No URL</title>
+      <author><first>Pim</first><last>de Vries</last></author>
+      <abstract>Every field but the one a parser leans on.</abstract>
+      <doi>10.18653/v1/2026.acl-short.12</doi>
+    </paper>
+  </volume>
+</collection>

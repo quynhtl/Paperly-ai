@@ -20,6 +20,17 @@
 // the whole digest with it.
 
 import type { McpHost, McpTool, McpToolResult } from "../../agent/mcpProtocol";
+import type { VenueProgram, VenueRow, VenueSource } from "../venueProgram.ts";
+import {
+  attachAbstracts,
+  countsLine,
+  isFailure,
+  parseAnthologyProgram,
+  parseMiniconfProgram,
+  resolveVenue,
+  selectVenueRows,
+  venueLabel,
+} from "../venueProgram.ts";
 
 /** arXiv's published rate limit, in milliseconds. Not a tuning knob. */
 export const ARXIV_MIN_INTERVAL_MS = 3000;
@@ -42,12 +53,27 @@ const RESULT_LIMIT = 4000;
 
 const SUMMARY_LIMIT = 160;
 const CONTEXT_LIMIT = 220;
+/**
+ * An abstract shorter than this says less than the title it sits under. One
+ * sentence of a real abstract is about this long, and a live sweep of ten rows
+ * had room for 112 characters each, so the bar sits below that.
+ */
+const MIN_ABSTRACT = 100;
 
 export interface ScholarDependencies {
   /** One HTTP GET. The real one is Zotero.HTTP.request; the test fakes it. */
   fetchText(
     url: string,
     headers?: Record<string, string>,
+    options?: {
+      /**
+       * How long to wait, when 30 seconds is not enough. A venue program is
+       * one file of tens of megabytes -- NeurIPS 2026 measured 22.7 MB and 36
+       * seconds on 2026-12-07 -- so the default timeout fails the biggest
+       * venues and only the biggest venues.
+       */
+      timeoutMs?: number;
+    },
   ): Promise<{
     status: number;
     text: string;
@@ -319,19 +345,37 @@ function paperLine(index: number, paper: ScholarPaper): string {
   return parts.join(" — ");
 }
 
+/** How long an answer with all of these rows would be. */
+function listLength(header: string, papers: ScholarPaper[]): number {
+  return papers.reduce((used, paper, index) => used + paperLine(index + 1, paper).length + 1, header.length);
+}
+
+/**
+ * How many of these rows fit under this header, within the result limit.
+ *
+ * A handler that reports "40 shown" and then hands listResult 40 rows it cuts
+ * to 13 has told the model something false, and the first live sweep was told
+ * exactly that. Count first, then say the number you are going to print.
+ */
+function fitCount(header: string, papers: ScholarPaper[]): number {
+  let used = header.length;
+  let kept = 0;
+  for (const [index, paper] of papers.entries()) {
+    const line = paperLine(index + 1, paper).length + 1;
+    if (kept && used + line > RESULT_LIMIT) {
+      break;
+    }
+    kept += 1;
+    used += line;
+  }
+  return kept;
+}
+
 /** Numbered list under a header, cut to the result limit and saying so. */
 function listResult(header: string, papers: ScholarPaper[], notes: string[]): McpToolResult {
   const lines = papers.map((paper, index) => paperLine(index + 1, paper));
   const tail = notes.filter(Boolean);
-  const kept: string[] = [];
-  let used = header.length;
-  for (const line of lines) {
-    if (kept.length && used + line.length + 1 > RESULT_LIMIT) {
-      break;
-    }
-    kept.push(line);
-    used += line.length + 1;
-  }
+  const kept = lines.slice(0, fitCount(header, papers));
   if (kept.length < lines.length) {
     tail.push(
       `(${lines.length - kept.length} of ${lines.length} results were cut to keep this answer short; ask again with a smaller limit or a narrower query.)`,
@@ -571,11 +615,48 @@ export const SCHOLAR_SEARCH_TOOLS: McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   {
+    name: "venue_program",
+    title: "A venue's accepted papers",
+    description:
+      "Every paper a conference accepted, read from the program the conference itself publishes, with the venue's own " +
+      "decision where it publishes one: oral, spotlight or poster. This is what a conference sweep runs on. ICML, ICLR, " +
+      "NeurIPS, ECCV, ICCV and AISTATS carry decisions; ACL, EMNLP and Findings carry only which volume a paper is in, " +
+      "because ACL publishes no decision. A venue with no readable program says so and says what was tried, rather than " +
+      `scoring a part of it. Filter with \`match\`: a venue has thousands of papers and this answer is short. ${NO_PDF}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        venue: { type: "string", description: 'The venue and its year: "ICML 2026", "ACL 2026", "NeurIPS 2026".' },
+        match: {
+          type: "array",
+          description:
+            "Words to look for in the title, the keywords and the abstract. A row has to carry at least one. Leave it " +
+            "out only to count the venue, never to read it: without it the answer is the first few rows of thousands.",
+        },
+        only: {
+          type: "string",
+          enum: ["all", "oral", "oral+spotlight"],
+          description: '"all" (the default), or narrow it to the talks the venue chose.',
+        },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many rows (default 25)." },
+        withAbstracts: {
+          type: "boolean",
+          description:
+            "Read abstracts too (the default). They are a second file of several megabytes, fetched once per venue.",
+        },
+      },
+      required: ["venue"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
     name: "openreview_venue",
     title: "OpenReview venue",
     description:
-      "Submissions to an OpenReview venue, with the acceptance decision when the venue has published it " +
-      `(that is what tells an oral from a spotlight from a poster). ${NO_PDF}`,
+      "Submissions to an OpenReview venue. OpenReview has put a browser challenge in front of anonymous reads since " +
+      "2026-12-06, so this answers 403 for every venue; it is kept for the day that lifts. For a conference sweep use " +
+      `venue_program, which reads the conference's own program. ${NO_PDF}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -603,7 +684,9 @@ export const SCHOLAR_SEARCH_TOOLS: McpTool[] = [
 ];
 
 const HOST_INSTRUCTIONS =
-  "scholar-search reads arXiv, Semantic Scholar, OpenReview and Hugging Face. " +
+  "scholar-search reads arXiv, Semantic Scholar, the conferences' own programs and Hugging Face. " +
+  "A conference sweep runs on venue_program: OpenReview put a browser challenge in front of anonymous reads on " +
+  "2026-12-06 and openreview_venue has answered 403 for every venue since, so it is kept only for the day that lifts. " +
   "arXiv is throttled to one request every three seconds, one at a time, as its terms of use require: expect arxiv_query to take seconds and batch your categories into one call. " +
   "No PDF is ever fetched or stored; you get metadata and a link to the source, and a paper's text only once the user has added it to their library. " +
   "Hugging Face's daily list is a secondary popularity signal: it never fails the flow, so treat a missing list as no news. " +
@@ -931,6 +1014,192 @@ async function s2AuthorPapers(args: Record<string, unknown>, deps: ScholarDepend
   return listResult(`Papers by author ${authorId}`, papers, withKeyNotice([], deps));
 }
 
+/* ---------------------------------------------------------- venue program */
+
+/**
+ * A venue's program, once per venue per six hours.
+ *
+ * The program is one file of tens of megabytes and a sweep reads it several
+ * times -- once to count the venue, once per set of words it filters on -- so
+ * fetching it again per call would spend a minute of a flow's budget on bytes
+ * it already has. The cache holds the parsed rows, not the JSON text, and the
+ * abstracts are trimmed as they are attached.
+ */
+interface CachedProgram {
+  at: number;
+  program: VenueProgram;
+  /** Whether the abstracts file has been folded in yet. */
+  abstracts: boolean;
+}
+
+const venuePrograms = new Map<string, CachedProgram>();
+
+export const VENUE_CACHE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * A venue program is tens of megabytes: NeurIPS 2026 measured 22.7 MB and 36
+ * seconds on 2026-12-07, which the usual 30-second timeout would have cut off
+ * mid-file. Three minutes covers it on a slow line without hanging a flow.
+ */
+export const VENUE_TIMEOUT_MS = 180000;
+
+/** For the tests, and for a run that wants the venue read again. */
+export function clearVenueCache(): void {
+  venuePrograms.clear();
+}
+
+function venueFetchFailure(status: number, body: string, source: VenueSource): string {
+  if (status === 0) {
+    return (
+      `${source.label}'s program could not be reached at all (${collapse(body).slice(0, 200)}). ` +
+      "Report it and move on; the machine may be offline."
+    );
+  }
+  if (status === 404) {
+    return (
+      `There is no program for ${source.label} at ${source.programUrl}. ` +
+      "Check the year: a venue has no accepted papers to sweep until it announces them, and a year that has not " +
+      "happened yet never will have. Do not sweep a different venue instead."
+    );
+  }
+  return `${source.label}'s program answered HTTP ${status}. Report the status and move on.`;
+}
+
+async function venueProgram(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+  const source = resolveVenue(String(args.venue ?? args.venueId ?? ""));
+  if (isFailure(source)) {
+    return { text: source.error, isError: true };
+  }
+  const notes: string[] = [];
+  const cached = venuePrograms.get(source.programUrl);
+  const fresh = cached && deps.now() - cached.at < VENUE_CACHE_MS ? cached : undefined;
+  let program = fresh?.program;
+  let abstracts = fresh ? fresh.abstracts : source.kind === "anthology";
+
+  if (!program) {
+    const answer = await deps.fetchText(source.programUrl, { Accept: "application/json" }, { timeoutMs: VENUE_TIMEOUT_MS });
+    if (answer.status < 200 || answer.status >= 300) {
+      return { text: venueFetchFailure(answer.status, answer.text, source), isError: true };
+    }
+    const parsed =
+      source.kind === "miniconf"
+        ? parseMiniconfProgram(answer.text, source)
+        : parseAnthologyProgram(answer.text, source);
+    if (isFailure(parsed)) {
+      return { text: parsed.error, isError: true };
+    }
+    program = parsed;
+    abstracts = source.kind === "anthology";
+  }
+
+  if (args.withAbstracts !== false && !abstracts && source.abstractsUrl) {
+    const answer = await deps.fetchText(source.abstractsUrl, { Accept: "application/json" }, { timeoutMs: VENUE_TIMEOUT_MS });
+    if (answer.status >= 200 && answer.status < 300) {
+      program = { ...program, rows: attachAbstracts(program.rows, answer.text) };
+      abstracts = true;
+    } else {
+      // Titles and keywords still filter; say the sweep is reading less.
+      notes.push(
+        `${source.label}'s abstracts file answered HTTP ${answer.status}, so these rows are titles and keywords only.`,
+      );
+    }
+  }
+
+  venuePrograms.set(source.programUrl, { at: deps.now(), program, abstracts });
+
+  const match = toStringArray(args.match);
+  const only = String(args.only ?? "all");
+  const limit = toLimit(args.limit, 25, 100);
+  const selection = selectVenueRows(program, { match, only, limit });
+  if (!selection.matched) {
+    return {
+      text:
+        `${source.label}: ${countsLine(program)}. None of them match ${match.length ? `[${match.join(", ")}]` : "that filter"}. ` +
+        "Widen the words rather than dropping them: this is the whole venue, so a miss here is a real answer about the venue.",
+    };
+  }
+
+  // An abstract and a keyword list cost more than the rest of a row together,
+  // so with them a 4000-character answer holds seven rows out of hundreds that
+  // matched -- which is what the first live sweep got, and it read the cut as
+  // the tool refusing to answer. Titles for every match beat abstracts for a
+  // handful: the row says where to look, and a narrower `match` brings the
+  // abstracts back.
+  const venueRow = (row: VenueRow, abstractChars: number, withKeywords: boolean): ScholarPaper => ({
+    title: row.title,
+    year: String(source.year),
+    published: "",
+    venue: source.label,
+    authors: row.authors,
+    id: `venue:${row.id}`,
+    link: row.link,
+    extra: [
+      `label: ${venueLabel(row, source)}`,
+      row.rawDecision ? `the venue said: ${row.rawDecision}` : "",
+      withKeywords && row.keywords.length ? `keywords: ${trim(row.keywords.join(", "), SUMMARY_LIMIT)}` : "",
+      abstractChars > 0 && row.abstract ? trim(row.abstract, abstractChars) : "",
+    ],
+  });
+
+  // Three ways to spend 4000 characters, and the widest one that fits wins:
+  // abstract and keywords on every row; a shorter abstract on every row,
+  // sized to what is left after the titles; or titles alone. The live sweep
+  // got the first one or nothing, so a broad search showed seven rows out of
+  // 1241 and the scout called the tool eight times trying to see the rest.
+  const header = `${source.label} — ${countsLine(program)}`;
+  const full = selection.rows.map((row) => venueRow(row, CONTEXT_LIMIT, true));
+  const plain = selection.rows.map((row) => venueRow(row, 0, false));
+  let papers = full;
+  let detail: "full" | "short" | "none" = "full";
+  if (fitCount(header, full) !== full.length) {
+    // Less the separator an extra field costs and the ellipsis a trim adds:
+    // without that the budget is spent exactly and the rows miss by a hair.
+    const perRow = Math.floor((RESULT_LIMIT - listLength(header, plain)) / plain.length) - 8;
+    const short =
+      perRow >= MIN_ABSTRACT ? selection.rows.map((row) => venueRow(row, perRow, false)) : [];
+    if (short.length && fitCount(header, short) === short.length) {
+      papers = short;
+      detail = "short";
+    } else {
+      papers = plain;
+      detail = "none";
+    }
+  }
+  // Printed rows only: what the answer says it shows is what the answer shows.
+  const shown = fitCount(header, papers);
+  papers = papers.slice(0, shown);
+
+  notes.push(
+    `${selection.matched} of ${program.total} papers match; ${shown} shown, strongest decision first.`,
+    'Write each row into write_candidates with source "venue", its source_id as given after "venue:", and `label` ' +
+      "copied exactly: Paperly keeps the label on the paper, so the venue's decision outlives this run.",
+  );
+  if (detail === "short") {
+    notes.push(
+      "The abstracts are cut short, and the keywords left out, so that every matching row fits in one answer. " +
+        "Narrower `match` words buy longer ones.",
+    );
+  }
+  if (detail === "none") {
+    notes.push(
+      "Abstracts and keywords are left out of these rows, so that more of the matching titles fit in one answer. " +
+        "To read them, ask again with narrower `match` words, or with `only: \"oral+spotlight\"`.",
+    );
+  }
+  if (shown < selection.rows.length) {
+    notes.push(
+      `${selection.rows.length - shown} more rows matched than this answer has room for. Narrow \`match\`, or set ` +
+        '`only: "oral+spotlight"` -- a smaller `limit` shows you fewer of the venue, not more of it.',
+    );
+  }
+  if (source.kind === "anthology") {
+    notes.push(
+      "ACL publishes no oral/poster decision, so these labels name the volume. Do not score quality as if a volume were a talk.",
+    );
+  }
+  return listResult(header, papers, notes);
+}
+
 /* ------------------------------------------------------------ OpenReview */
 
 /** API2 wraps every content field as {value: …}; older notes do not. */
@@ -1153,6 +1422,8 @@ export async function callScholarSearchTool(
         return await s2Citations(args, deps);
       case "s2_author_papers":
         return await s2AuthorPapers(args, deps);
+      case "venue_program":
+        return await venueProgram(args, deps);
       case "openreview_venue":
         return await openreviewVenue(args, deps);
       case "hf_daily":

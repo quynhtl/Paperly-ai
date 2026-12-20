@@ -47,6 +47,8 @@ export interface PaperInput {
   title: string;
   authors?: string[];
   venue?: string;
+  /** "oral@ICML 2026": what the venue called it. Empty off a venue sweep. */
+  label?: string;
   year?: number | null;
   /** "2026-11-29", "2026-11" or "2026". Left out, an existing date is kept. */
   published?: string;
@@ -60,6 +62,7 @@ export interface PaperFix {
   title?: string;
   authors?: string[];
   venue?: string;
+  label?: string;
   year?: number | null;
   published?: string;
   url?: string;

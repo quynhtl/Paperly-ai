@@ -6,6 +6,10 @@
     "jsx": "react-jsx",
     "jsxImportSource": "react",
     "moduleResolution": "bundler",
+    // A pure research module that another pure module imports has to name the
+    // file: the tests load these .ts files straight into Node, which resolves
+    // like ESM and will not guess an extension.
+    "allowImportingTsExtensions": true,
     "lib": ["ES2020", "DOM"],
     "esModuleInterop": true,
     "skipLibCheck": true,

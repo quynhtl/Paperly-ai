@@ -1774,6 +1774,133 @@ their own projects, and all three were wrong before:
   library links are reconciled per project -- otherwise a marker in a closed
   folder would be whatever it was when the paper was filed.
 
+### The sweep that could not be run at all, and where the papers came from instead
+
+The OpenReview wall (above) was not a passing outage. On 2026-12-07, after a
+fifth failed `/conference-sweep`, the same answer came back for `ICML 2026`, and
+the challenge behind it turned out to be a **Cloudflare Turnstile** widget:
+
+```
+content-security-policy: … frame-src https://challenges.cloudflare.com …
+<title>Verifying your browser | OpenReview</title>
+```
+
+That is a control whose purpose is to require a person. Paperly does not try to
+satisfy it from a script, and it does not reuse a token the user earned in their
+browser either: both are ways around a measure the site put there on purpose,
+and both break again the moment it is tightened. The sweep needed a different
+source, not a cleverer request.
+
+**What the conferences publish themselves.** Measured the same day:
+
+| Source | Answer |
+| --- | --- |
+| `icml.cc/static/virtual/data/icml-2026-orals-posters.json` | 200, 16.4 MB, 6797 events |
+| `iclr.cc/…/iclr-2026-orals-posters.json` | 200, 5691 events |
+| `neurips.cc/…/neurips-2026-orals-posters.json` | 200, 22.7 MB, **36 s**, 9275 events |
+| `eccv.ecva.net`, `iccv.thecvf.com`, `virtual.aistats.org` | 200, complete |
+| `cvpr.thecvf.com/…/cvpr-2026-orals-posters.json` | 200, **200 of 5163** |
+| `raw.githubusercontent.com/acl-org/acl-anthology/.../2026.acl.xml` | 200, 7.4 MB, 2650 papers, 2648 abstracts |
+| `dblp.org/search/publ/api` | 202, an Anubis bot check |
+| `api.semanticscholar.org/.../search/bulk?venue=ICML` | 429 without a key |
+| `ojs.aaai.org/.../api/v1/issues` | 403 |
+| KDD, COLM | 404 everywhere tried; COLM runs on OpenReview |
+
+These dumps carry the one thing arXiv and Semantic Scholar cannot: the venue's
+own decision. `venue_program` reads them, and `openreview_venue` stays declared,
+answering 403, for the day the challenge lifts.
+
+**The paginated API behind the dump is not open.** The dump's own `next` field
+points at `/api/miniconf/events?limit=200&offset=200`, which answers
+`{"detail":"Authentication credentials were not provided."}`. So the whole file
+is the only way in, and three consequences follow:
+
+- **`fetchText` learned a timeout.** NeurIPS 2026 takes 36 seconds; the old
+  fixed 30 would have cut the biggest venue off mid-file, and a half-file reads
+  as "not JSON". `venue_program` asks for 180 s, everything else still gets 30.
+- **The parsed program is cached for six hours.** A sweep asks a venue several
+  questions -- the count, then one filter per theme -- and refetching 16 MB per
+  question would spend a minute of the flow on bytes it already had.
+- **A venue that publishes only part of its list is refused.** CVPR gives 200 of
+  5163. Scoring those 200 would be a sweep of CVPR in the report and a sweep of
+  nothing in fact, so the tool names the numbers and stops. `papers.html` has
+  5023 CVPR titles and no decisions, which is why it is not the fallback: the
+  sweep's `quality` is the decision.
+
+**What the three sources disagree about.** No two venues word a decision the
+same way, and the event type and the decision text contradict each other often:
+
+| Venue | `eventtype` | `decision` |
+| --- | --- | --- |
+| ICML 2026 | `Oral` on 169 | `Accept (spotlight)` on 742, including those orals |
+| ICLR 2026 | `Oral` on 223 | `Accept (Oral)`, `Accept (Poster)` |
+| NeurIPS 2026 | `Oral` on 133 | `Accept (oral)`, lowercase |
+| ECCV 2026 | a third type, `Spotlight` | `Accept Poster` underneath it |
+| ACL 2026 | — | none at all; the volume is all there is |
+
+`miniconfDecision` takes the event type first -- a scheduled talk is the
+stronger claim -- and reads the decision text only when the type says nothing
+but "poster". ACL's labels name the volume (`long@ACL 2026`), and the scout is
+told in as many words not to score a volume as if it were a talk.
+
+**The live run found two things no fixture would have.** Against the real files:
+
+- **NeurIPS schedules 139 papers twice**, once as a `Poster` and once as an
+  `Oral`, with different ids. The first run showed the same paper at rows 1 and
+  2. The parser now folds a title into one row, keeping the stronger event: the
+  venue has 9105 papers, not the 9275 events it schedules.
+- **An Anthology paper may carry a `<doi>` and no `<url>`**, and the id built
+  from a missing url came out as `2026.acl 2026-long.27` -- with a space in it.
+  The id is now built from the collection, the volume and the paper number,
+  which every paper has.
+
+**The label is the paper's, not the run's.** `papers` gained a `label` column
+(`oral@ICML 2026`), written by the same `write_candidates` call that writes the
+row, carried over by `upsertPaper` when a later run rescores the paper without
+one, and shown by `paperMeta` when the row has none. Before this, a decision
+lived only on the candidate row of the run that found it, so a paper the user
+kept became a title with no sign that a venue had given it a talk. **Nothing of
+this is written into the user's Zotero item** -- no tag, no Extra line. The
+label stays in the research state, where the window draws it (the user's call,
+2026-12-07).
+
+### What the first sweep inside the app found
+
+The tool was built and tested out of the app; then `/conference-sweep ICML 2026`
+was run in the real window, on the dev profile, driven by the throwaway
+bootstrap plugin so no keystroke went near it. It worked -- 6644 accepted
+papers counted, 33 scored and written, 345,933 tokens -- and it exposed three
+things the fixtures and the out-of-app harness could not.
+
+- **The window showed no decisions at all.** Every one of the 33 rows read
+  "… · 2026 · ICML 2026", and the DB underneath held `spotlight@ICML 2026` on
+  three of them. `paperMeta` drops a label that repeats the venue, a rule
+  written for "ICLR 2027 · accepted@ICLR 2027" -- and a sweep's label always
+  repeats the venue, so the rule ate the decision with it. `labelDecision`
+  now drops only the repeated half: the line ends "ICML 2026 · oral". The old
+  test asserted the venue appeared once and never that the decision appeared,
+  which is how a feature whose whole point is the label shipped without it.
+- **The scout asked for 100 rows and got seven.** An answer is capped at 4000
+  characters; an abstract and a keyword list cost more than the rest of a row
+  together. So a search matching 1241 papers showed seven of them, the scout
+  read the cut as a refusal, and it called the tool eight times with different
+  words to see around it -- which is most of what that run's tokens bought. The
+  handler now spends the budget in the widest way that fits: abstract and
+  keywords on every row, or a shorter abstract on every row sized to what is
+  left after the titles, or titles alone. Measured against the live program:
+  8 matches get their abstracts, 10 get about 110 characters each, 1241 get 13
+  titles and a note saying how many did not fit.
+- **The answer's own counts were wrong.** It said "40 shown" above 13 rows,
+  because the handler counted what it handed over and `listResult` cut the rest
+  silently. Both now count the same way, and the handler prints only the rows
+  it has room for.
+
+The advice under a cut is part of the fix. "Ask again with a smaller limit" is
+right for an arXiv query and wrong for a venue -- a smaller limit shows less of
+the venue, not more -- so the venue path says to narrow `match` or to ask for
+`only: "oral+spotlight"`, and `commands/conference-sweep.md` and
+`agents/scout.md` say the same thing before the scout starts.
+
 ## TODO
 
 Phases 0–7 are built. What is left:
