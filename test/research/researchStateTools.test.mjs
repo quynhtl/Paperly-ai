@@ -123,6 +123,18 @@ function fakeStore(overrides = {}) {
     getEvidence: record("getEvidence", []),
     writeCandidates: record("writeCandidates", []),
     getCandidates: record("getCandidates", []),
+    recordVenueSweep: record("recordVenueSweep", {
+      projectId: "p1",
+      venue: "ICML 2026",
+      accepted: 6644,
+      oral: 169,
+      spotlight: 421,
+      poster: 6054,
+      words: ["agent", "memory"],
+      sweeps: 2,
+      lastAt: 1766000000000,
+    }),
+    getVenueSweeps: record("getVenueSweeps", []),
     dropCandidate: record("dropCandidate", true),
     updateCandidate: record("updateCandidate", {
       id: "c1",
@@ -1231,4 +1243,94 @@ test("write_candidates takes no flow argument at all", () => {
   const tool = RESEARCH_STATE_TOOLS.find((entry) => entry.name === "write_candidates");
   assert.equal(tool.inputSchema.properties.flow, undefined);
   assert.equal(tool.inputSchema.additionalProperties, false);
+});
+
+/* --------------------------------------------------------- venue sweeps */
+
+test("record_venue_sweep passes the venue's own counts and this run's words through", async () => {
+  const store = fakeStore();
+  const result = await call("record_venue_sweep", {
+    project_id: "p1",
+    venue: "ICML 2026",
+    accepted: 6644,
+    oral: 169,
+    spotlight: 421,
+    poster: 6054,
+    words: ["agent", "memory"],
+  }, inFlow, deps({ store }));
+  const recorded = store.calls.find(([name]) => name === "recordVenueSweep");
+  assert.deepEqual(recorded.slice(1), [
+    "p1",
+    "ICML 2026",
+    { accepted: 6644, oral: 169, spotlight: 421, poster: 6054, words: ["agent", "memory"] },
+  ]);
+  assert.match(result.text, /6644 papers/);
+  assert.match(result.text, /agent, memory/);
+  // The advice that matters: the same words bring back the same slice.
+  assert.match(result.text, /no cursor/);
+});
+
+test("a sweep that could not read the totals still records its words", async () => {
+  const store = fakeStore();
+  await call("record_venue_sweep", { project_id: "p1", venue: "ICML 2026", words: ["RL"] }, inFlow, deps({ store }));
+  const recorded = store.calls.find(([name]) => name === "recordVenueSweep");
+  assert.deepEqual(recorded[3], {
+    accepted: undefined,
+    oral: undefined,
+    spotlight: undefined,
+    poster: undefined,
+    words: ["RL"],
+  });
+});
+
+test("record_venue_sweep needs a venue to record anything against", async () => {
+  const store = fakeStore();
+  const result = await call("record_venue_sweep", { project_id: "p1", venue: "  " }, inFlow, deps({ store }));
+  assert.match(result.text, /venue/i);
+  assert.equal(
+    store.calls.some(([name]) => name === "recordVenueSweep"),
+    false,
+  );
+});
+
+test("get_venue_sweeps tells a first sweep that any words are free", async () => {
+  const store = fakeStore();
+  const result = await call("get_venue_sweeps", { project_id: "p1" }, inFlow, deps({ store }));
+  assert.match(result.text, /swept no venue yet/);
+});
+
+test("get_venue_sweeps lists the words already spent on each venue", async () => {
+  const store = fakeStore({
+    getVenueSweeps: () =>
+      Promise.resolve([
+        {
+          projectId: "p1",
+          venue: "ICML 2026",
+          accepted: 6644,
+          oral: 169,
+          spotlight: 421,
+          poster: 6054,
+          words: ["agent", "memory"],
+          sweeps: 2,
+          lastAt: 1766000000000,
+        },
+        {
+          projectId: "p1",
+          venue: "ACL 2026",
+          accepted: 0,
+          oral: 0,
+          spotlight: 0,
+          poster: 0,
+          words: [],
+          sweeps: 1,
+          lastAt: 1765000000000,
+        },
+      ]),
+  });
+  const result = await call("get_venue_sweeps", { project_id: "p1" }, inFlow, deps({ store }));
+  assert.match(result.text, /ICML 2026 — 2 sweeps/);
+  assert.match(result.text, /words already spent: agent, memory/);
+  // A venue whose totals nobody could read says so rather than showing 0.
+  assert.match(result.text, /ACL 2026 — 1 sweep, venue totals not recorded/);
+  assert.match(result.text, /words already spent: none recorded/);
 });

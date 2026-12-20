@@ -349,6 +349,7 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
               onOpen={(url) => Zotero.launchURL(url)}
               onUndo={clearDigestFeedback}
               projects={snapshot.projects}
+              venueSweeps={snapshot.venueSweeps}
             />
           ) : null}
         </main>

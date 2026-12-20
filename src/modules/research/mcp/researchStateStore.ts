@@ -34,6 +34,7 @@ import type {
   ProjectRecord,
   ProjectScope,
   ScoringRun,
+  VenueSweepRecord,
   WatchProfile,
 } from "../types";
 import type {
@@ -51,6 +52,7 @@ import type {
   ResearchStateStore,
 } from "./storeApi";
 import { randomHex } from "../../agent/util";
+import { mergeVenueSweep } from "../venueSweep.ts";
 
 /* ---------------------------------------------------------------- schema */
 
@@ -242,6 +244,18 @@ export const RESEARCH_SCHEMA: string[] = [
   // reads a slice of a conference -- `venue_program` filters on words and has
   // no cursor -- so without this the next sweep cannot tell which words are
   // already spent, and the window cannot say 33 of 6644.
+  `CREATE TABLE IF NOT EXISTS venue_sweeps (
+    project_id TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    accepted INTEGER NOT NULL DEFAULT 0,
+    oral INTEGER NOT NULL DEFAULT 0,
+    spotlight INTEGER NOT NULL DEFAULT 0,
+    poster INTEGER NOT NULL DEFAULT 0,
+    words TEXT NOT NULL DEFAULT '[]',
+    sweeps INTEGER NOT NULL DEFAULT 0,
+    last_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, venue)
+  )`,
   // The user's verdict on one paper, not a history: a later keep replaces an
   // earlier drop, and S2 wants the current answer.
   `CREATE TABLE IF NOT EXISTS feedback (
@@ -345,6 +359,19 @@ export function cosine(a: number[], b: number[]): number {
 }
 
 /** One venue's sweep record, with a corrupt word list read as none. */
+function venueSweepFrom(row: Row): VenueSweepRecord {
+  return {
+    projectId: String(row.project_id),
+    venue: String(row.venue),
+    accepted: Number(row.accepted) || 0,
+    oral: Number(row.oral) || 0,
+    spotlight: Number(row.spotlight) || 0,
+    poster: Number(row.poster) || 0,
+    words: listFrom(row.words),
+    sweeps: Number(row.sweeps) || 0,
+    lastAt: Number(row.last_at) || 0,
+  };
+}
 
 /* ------------------------------------------------------------------ json */
 
@@ -1089,6 +1116,51 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
      * losing 6644 because one run could not read the first line is worse than
      * having no number at all.
      */
+    async recordVenueSweep(
+      projectId: string,
+      venue: string,
+      input: {
+        accepted?: number;
+        oral?: number;
+        spotlight?: number;
+        poster?: number;
+        words?: string[];
+        at?: number;
+      },
+    ): Promise<VenueSweepRecord | null> {
+      const name = venue.trim();
+      if (!name) {
+        return null;
+      }
+      const row = await one(`SELECT * FROM venue_sweeps WHERE project_id=? AND venue=?`, [projectId, name]);
+      const held = row ? venueSweepFrom(row) : null;
+      const record = mergeVenueSweep(projectId, name, held, input, Date.now());
+      await run(
+        `INSERT INTO venue_sweeps (project_id, venue, accepted, oral, spotlight, poster, words, sweeps, last_at)
+         VALUES (?,?,?,?,?,?,?,?,?)
+         ON CONFLICT (project_id, venue) DO UPDATE SET
+           accepted=excluded.accepted, oral=excluded.oral, spotlight=excluded.spotlight,
+           poster=excluded.poster, words=excluded.words, sweeps=excluded.sweeps, last_at=excluded.last_at`,
+        [
+          projectId,
+          record.venue,
+          record.accepted,
+          record.oral,
+          record.spotlight,
+          record.poster,
+          toJson(record.words),
+          record.sweeps,
+          record.lastAt,
+        ],
+      );
+      return record;
+    },
+
+    async getVenueSweeps(projectId: string): Promise<VenueSweepRecord[]> {
+      return (await rows(`SELECT * FROM venue_sweeps WHERE project_id=? ORDER BY last_at DESC`, [projectId])).map(
+        venueSweepFrom,
+      );
+    },
 
     /**
      * One run only. A candidate is one paper's score in one scoring run, and

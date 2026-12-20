@@ -542,6 +542,43 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
     },
   },
   {
+    name: "get_venue_sweeps",
+    title: "Which venues were swept, and with which words",
+    description:
+      "Every venue this project has swept: the venue's own totals, how many sweeps have run, and every match word " +
+      "already spent on it. Read it before a conference sweep. venue_program has no cursor, so repeating a word " +
+      "returns the slice that word already returned; the words here are the ground that is covered, and new ground " +
+      "needs words that are not on the list.",
+    inputSchema: { type: "object", properties: { project_id: PROJECT_ID }, additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "record_venue_sweep",
+    title: "Record how much of a venue was swept",
+    description:
+      "What a conference sweep learned about a venue: the venue's own totals, straight from venue_program's first " +
+      "line, and the match words this sweep spent. Call it once per sweep, after scoring. A venue is read a slice " +
+      "at a time -- venue_program filters on words and has no cursor -- so this is the only record of how much of " +
+      "the conference has been looked at and which ground is already covered. The counts overwrite; the words add up.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: PROJECT_ID,
+        venue: { type: "string", description: 'The venue as the program named it: "ICML 2026".' },
+        accepted: { type: "number", description: "Accepted papers in the whole venue, e.g. 6644." },
+        oral: { type: "number", description: "How many of them were orals." },
+        spotlight: { type: "number", description: "How many were spotlights." },
+        poster: { type: "number", description: "How many were posters." },
+        words: {
+          type: "array",
+          description: "The match words this sweep used. They are added to the words earlier sweeps used.",
+        },
+      },
+      required: ["venue"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "upsert_paper",
     title: "Record a paper",
     description:
@@ -1605,6 +1642,61 @@ async function run(
       }
       return { text: `Recorded this run of ${flow} on project ${id}.` };
     }
+
+    case "get_venue_sweeps": {
+      const id = project();
+      const sweeps = await store.getVenueSweeps(id);
+      if (!sweeps.length) {
+        return {
+          text:
+            `Project ${id} has swept no venue yet. A first sweep may use any words; ` +
+            `record it with record_venue_sweep so the next one knows what this one covered.`,
+        };
+      }
+      return {
+        text: sweeps
+          .map(
+            (sweep) =>
+              `${sweep.venue} — ${sweep.sweeps} ${sweep.sweeps === 1 ? "sweep" : "sweeps"}` +
+              `${
+                sweep.accepted
+                  ? `, venue accepted ${sweep.accepted} (${sweep.oral} oral, ${sweep.spotlight} spotlight, ${sweep.poster} poster)`
+                  : ", venue totals not recorded"
+              }\n  words already spent: ${sweep.words.length ? sweep.words.join(", ") : "none recorded"}`,
+          )
+          .join("\n"),
+      };
+    }
+
+    case "record_venue_sweep": {
+      const id = project();
+      const venue = requiredText(args, "venue");
+      const record = await store.recordVenueSweep(id, venue, {
+        accepted: optionalNumber(args, "accepted"),
+        oral: optionalNumber(args, "oral"),
+        spotlight: optionalNumber(args, "spotlight"),
+        poster: optionalNumber(args, "poster"),
+        words: args.words === undefined ? undefined : asStringList(args.words, "words"),
+      });
+      if (!record) {
+        fail('"venue" is required and must name a venue.');
+      }
+      const scored = await store.getCandidates(id);
+      return {
+        text:
+          `${record.venue}: sweep ${record.sweeps} on project ${id}.\n` +
+          `${
+            record.accepted
+              ? `The venue accepted ${record.accepted} papers (${record.oral} oral, ${record.spotlight} spotlight, ${record.poster} poster).`
+              : "The venue's own totals are not recorded yet."
+          }\n` +
+          `Words spent on this venue so far: ${record.words.length ? record.words.join(", ") : "none recorded"}.\n` +
+          `The project has ${scored.length} scored rows in all. Pick words outside that list next time: ` +
+          `venue_program has no cursor, so the same words return the same slice.`,
+      };
+    }
+
+    /* ---------------------------------------------------------- papers */
 
     case "upsert_paper": {
       const id = project();

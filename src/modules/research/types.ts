@@ -284,6 +284,33 @@ export interface CorpusEntry extends DigestEntry {
   times: number;
 }
 
+/**
+ * What one project knows about one conference it has swept.
+ *
+ * It exists because a sweep can only ever see a slice. `venue_program` filters
+ * on `match` words and has no cursor, so ICML 2026's 6644 papers arrive a few
+ * dozen at a time, and nothing anywhere said how much of the venue had been
+ * looked at or which words had already been spent. Without that, a second
+ * sweep is a guess, and the honest answer to "did it get everything?" is
+ * unavailable rather than no.
+ */
+export interface VenueSweepRecord {
+  projectId: string;
+  /** As the venue folder spells it: "ICML 2026". */
+  venue: string;
+  /** The venue's own counts, from `venue_program`'s first line. 0 when unknown. */
+  accepted: number;
+  oral: number;
+  spotlight: number;
+  poster: number;
+  /** Every `match` word any sweep of this venue has already used, deduplicated. */
+  words: string[];
+  /** How many sweeps of this venue have run. */
+  sweeps: number;
+  /** When the most recent one ran. */
+  lastAt: number;
+}
+
 export interface ForumPost {
   id: string;
   projectId: string;
@@ -428,6 +455,12 @@ export interface ResearchSnapshot {
   runs: ScoringRun[];
   /** Every paper this project has scored, once each, newest scoring first. */
   corpus: CorpusEntry[];
+  /**
+   * What each project knows about the venues it has swept: the venue's own
+   * totals and the words already spent. A venue folder reads it to say how
+   * much of the conference has been scored.
+   */
+  venueSweeps: VenueSweepRecord[];
   /** Adding kept papers to the library: the one write this surface makes outside its own state. */
   /**
    * The library write in flight, if any. `paperId` is set only when the user

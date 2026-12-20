@@ -1,4 +1,4 @@
-// A folder in All papers: a project, or a day inside one.
+// A folder in All papers: a project, or a venue or a day inside one.
 //
 // Two things make this more than a `<details>`. It moves on a spring, so
 // opening has weight and a folder closed half way through an opening carries
@@ -130,8 +130,12 @@ function Chevron({ openness }: { openness: number }) {
 }
 
 export interface FolderProps {
-  /** `project` is the outer folder; `day` sits inside one and is quieter. */
-  tone: "project" | "day";
+  /**
+   * `project` is the outer folder; `venue` and `day` sit inside one and are
+   * quieter. A venue is drawn like a day on purpose: they are siblings in one
+   * list, and making one louder would read as a hierarchy that is not there.
+   */
+  tone: "project" | "venue" | "day";
   open: boolean;
   onToggle: () => void;
   name: React.ReactNode;

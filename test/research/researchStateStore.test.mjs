@@ -42,6 +42,7 @@ const TABLES = [
   "watch_profile",
   "candidates",
   "scoring_runs",
+  "venue_sweeps",
   "feedback",
   "forum_posts",
   "elo",

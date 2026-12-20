@@ -1901,6 +1901,99 @@ the venue, not more -- so the venue path says to narrow `match` or to ask for
 `only: "oral+spotlight"`, and `commands/conference-sweep.md` and
 `agents/scout.md` say the same thing before the scout starts.
 
+## A conference is not a day: venue folders
+
+A sweep sees a slice of a conference, and nothing in the window said so.
+
+`venue_program` filters on `match` words and has **no cursor**: no offset, no
+page token, nothing to ask for "the next twenty". The schema is `venue`,
+`match`, `only`, `limit` (100 at most, 25 by default) and `withAbstracts`, and
+one MCP answer holds about twenty rows. So ICML 2026's 6644 accepted papers can
+only be read a slice at a time, over several sweeps with different words, and
+the same words always bring back the same slice.
+
+Grouped by day, those sweeps scatter: the ICML run of the 7th sits in one
+folder, the run of the 19th in another, and nothing anywhere adds them up. The
+user asked the question that follows from that -- "does one sweep get
+everything, or do I sweep again?" -- and the honest answer was yes, sweep
+again, with no way to see what the last sweep had covered.
+
+**What a venue folder is.** Inside a project, a folder per venue swept, beside
+the folders per day for everything else, all ordered by whichever ran last
+(`corpusTree.ts`). A venue folder gathers every sweep of that conference. Its
+line says `33 papers · 2 kept` and then `of 6644 accepted · 2 sweeps`, and its
+tooltip lists the `match` words already spent.
+
+**Which rows go in one.** Only `source === "venue"` -- a row a conference's own
+program produced. An arXiv row carries a `venue` field too, often the
+conference it is *hoping* for, and filing those under `ICML 2026` would put
+papers in a conference's folder that the conference never accepted
+(`venueFolder.ts`, and the test that holds it there). The name comes from
+`papers.venue`, falling back to the venue half of the label ADR-0010 put on the
+paper: `oral@ICML 2026` -> `ICML 2026`.
+
+**In the user's library too.** A kept paper from a sweep files into
+`Research Studio / <project> / ICML 2026`; everything else still files at the
+top of the project. `collectionNamed` already took a parent, so the third level
+cost no new code -- but the membership rule did.
+
+### The rule that had to move first
+
+"Filed" has always meant "in the project's collection", and `inCollection`
+compared one collection id. File a swept paper one level deeper and every one
+of them reads as a paper the user dragged out: the *In My Library* marker
+cleared, `added_to_library` reset, the studio offering to add papers it had
+just added. That is not hypothetical -- it happened once here, on 16 rows at
+once.
+
+So the rule is now the project's **whole tree**: `collectionTreeIds` walks it
+through an injected lookup (testable, depth-bounded, cycle-safe) and
+`heldByProject` asks whether the item is anywhere in it. Leaving the tree
+entirely still means what it always meant. The walk was widened and tested
+before anything was filed deeper, in that order, deliberately.
+
+### What makes the second sweep worth running
+
+`venue_sweeps` (project, venue) holds the venue's own totals, how many sweeps
+have run, and every `match` word spent on it. Counts overwrite -- a venue's
+size is a fact about the conference, and the newest reading wins -- while words
+accumulate, because they are a record of ground already covered. A count of 0
+is read as "this sweep did not say" and leaves what is stored alone: losing
+6644 because one run could not read the first line would turn "33 of 6644" into
+"33", which reads as a tiny conference rather than as a missing number
+(`venueSweep.ts`).
+
+Two tools: `get_venue_sweeps`, which `/conference-sweep` reads in Stage 1 to
+pick words nobody has spent, and `record_venue_sweep`, which it calls in
+Stage 4. The command now also has to say in its report how much of the venue
+the sweep saw, and name words still worth trying.
+
+### The scout was scoring the same papers twice
+
+`get_candidates` was in the scout's tool list, and the store's own comment says
+it is "what a scout reads to find out which papers it has already judged" --
+but `agents/scout.md`'s Order of work never told it to call it. Only dropped
+papers were excluded, through `get_negative_ids`. So a second sweep re-scored
+rows the first had scored, spending `digestPapers` -- the very cap that makes
+the slice small -- on papers already in the corpus.
+
+It now reads `get_candidates` as step 4 and skips what is already scored, with
+one exception: a paper whose **label has changed**. A row known as `preprint`
+that `venue_program` now gives as `oral@ICML 2026` is the venue's verdict
+arriving, it changes `quality`, and it is the most valuable thing a sweep
+finds.
+
+### What is checked, and what is not
+
+The grouping was run over the dev profile's real rows: 236 candidate rows, 228
+papers, and the 33 `source=venue` rows from the 2026-12-07 ICML sweep gather
+into one `ICML 2026` folder, placed between the day folders for the 7th and the
+6th. Unit tests cover the folder decision, the grouping and its order, the
+subtree rule in both directions, the sweep merge, and both tools.
+
+Not checked: the window itself, and a kept paper actually landing in
+`Research Studio / <project> / ICML 2026`. Both need a run in the app.
+
 ## TODO
 
 Phases 0–7 are built. What is left:
@@ -1915,6 +2008,11 @@ Phases 0–7 are built. What is left:
   are implemented and unit-tested, and the scout reads them, but the loop has
   not been closed through the window: nobody has yet dropped a paper in the
   digest and seen the next day's scout skip it.
+- **Venue folders have not been seen in the window.** The grouping was checked
+  against the dev profile's real rows, and the filing path into
+  `Research Studio / <project> / <venue>` is unit-tested but has never been run
+  against Zotero. Opening All papers and approving one `add_to_library` card is
+  the check still owed.
 - **Windows.** `claude.cmd` cannot be started through `Subprocess` directly,
   the same limit Paperly Agent has. macOS and Linux first.
 - **Never released.** The feature is on `feat/research-studio`, not merged, not

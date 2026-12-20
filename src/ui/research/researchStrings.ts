@@ -102,6 +102,14 @@ export interface ResearchStrings {
     newest(day: string): string;
     /** The project folder's own line: "125 papers · 12 kept". */
     folderCount(papers: number, kept: number): string;
+    /**
+     * On a venue folder: "of 6644 accepted · 3 sweeps". A sweep sees a slice
+     * of a conference, so the folder has to say how big the slice is; without
+     * it, 33 rows read as the whole of ICML.
+     */
+    venueCoverage(accepted: number, sweeps: number): string;
+    /** The tooltip on that line: which match words have already been spent. */
+    venueWords(words: string[]): string;
     /** When a search or a filter has hidden the rest. */
     noMatch(query: string): string;
     search: string;
@@ -291,6 +299,12 @@ const en: ResearchStrings = {
     newest: (day: string) => `newest ${day}`,
     folderCount: (papers: number, kept: number) =>
       `${papers} ${papers === 1 ? "paper" : "papers"} · ${kept} kept`,
+    venueCoverage: (accepted: number, sweeps: number) =>
+      `of ${accepted} accepted · ${sweeps} ${sweeps === 1 ? "sweep" : "sweeps"}`,
+    venueWords: (words: string[]) =>
+      words.length
+        ? `Words already swept: ${words.join(", ")}. venue_program has no cursor, so the same words bring back the same papers — a new sweep needs new words.`
+        : "No match words recorded for this venue yet.",
     noMatch: (query: string) => `Nothing here matches “${query}”.`,
     search: "Search title, author, venue or why it was kept",
     clearSearch: "Clear",
@@ -448,6 +462,11 @@ const zh: ResearchStrings = {
     goneProject: "Paperly 已不再列出的项目",
     newest: (day: string) => `最近 ${day}`,
     folderCount: (papers: number, kept: number) => `${papers} 篇 · 已保留 ${kept} 篇`,
+    venueCoverage: (accepted: number, sweeps: number) => `共 ${accepted} 篇录用 · 扫了 ${sweeps} 次`,
+    venueWords: (words: string[]) =>
+      words.length
+        ? `已用过的检索词：${words.join("、")}。venue_program 没有游标，同样的词只会带回同样的论文，下一次扫描要换词。`
+        : "这个会议还没有记录任何检索词。",
     noMatch: (query: string) => `没有符合“${query}”的论文。`,
     search: "搜索标题、作者、发表处，或保留它的理由",
     clearSearch: "清除",

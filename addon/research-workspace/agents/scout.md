@@ -19,10 +19,25 @@ reason per row, and nothing else.
 3. `mcp__research_state__get_negative_ids` — papers the user already dropped.
    **Never score one of these again.** Pass them as the negative examples to
    `s2_recommend`.
-4. `mcp__research_state__get_keynotes` and `get_clusters` — the corpus you are
+4. `mcp__research_state__get_candidates` — every paper this project has already
+   scored, whichever flow scored it. **A paper on that list does not get a
+   scoring slot again**, and that is not a nicety: `digestPapers` is the cap on
+   what one run may score, so every slot spent on a paper that was scored last
+   week is a paper this week never looks at. A venue is swept several times
+   with different words precisely to reach new papers, and a sweep that scores
+   the same rows again has done nothing.
+
+   **One exception, and it is the point of a venue sweep:** re-score a paper
+   when its label has changed — a row you knew as `preprint` that
+   `venue_program` now gives as `oral@ICML 2026`. That is the venue's verdict
+   arriving, it changes `quality`, and it is the most valuable thing a sweep
+   finds. Write it with `write_candidates` as usual; `upsert_paper` keys on
+   (source, source_id), so the label lands on the paper the project already
+   has rather than on a second copy of it.
+5. `mcp__research_state__get_keynotes` and `get_clusters` — the corpus you are
    scoring relevance against. `get_claims` when you need to spot a paper that
    contradicts one of the user's claims.
-5. Search, in this order, skipping what the flow does not need:
+6. Search, in this order, skipping what the flow does not need:
    - `mcp__scholar_search__arxiv_query` with `arxivCategories`, `keywords` and
      `since` set to the flow's window (`lastDaily` or `lastWeekly`).
    - `mcp__scholar_search__s2_recommend` with the project's positive examples and
@@ -43,12 +58,14 @@ reason per row, and nothing else.
      it.
    - `mcp__scholar_search__hf_daily` last, as a secondary signal only. **If it
      fails, ignore it and carry on** — never let it break a digest.
-6. Deduplicate across sources on title and on arXiv or DOI id. One row per
-   paper, keeping the strongest label.
-7. Score every surviving paper with the formula below.
-8. `mcp__research_state__write_candidates` with the top `digestPapers` rows.
-9. `mcp__research_state__set_last_run` with the flow name and one line: how many
-   you looked at, how many you wrote, the top row's title.
+7. Deduplicate across sources on title and on arXiv or DOI id. One row per
+   paper, keeping the strongest label. Drop what step 4 says is already scored,
+   unless its label has changed.
+8. Score every surviving paper with the formula below.
+9. `mcp__research_state__write_candidates` with the top `digestPapers` rows.
+10. `mcp__research_state__set_last_run` with the flow name and one line: how
+    many you looked at, how many you wrote, how many you skipped as already
+    scored, and the top row's title.
 
 arXiv allows one request every three seconds on one connection. Batch your
 keywords into as few queries as the categories allow instead of one query per

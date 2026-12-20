@@ -32,12 +32,15 @@
 // test can hold them still. What is left here is the part that needs the app.
 
 import { markdownToNoteHtml } from "../agent/markdown";
+import { venueFolderName } from "./venueFolder.ts";
 import { errorMessage, later, setLibrary } from "../agent/util";
 import {
   LIBRARY_PARENT,
   NOTE_TITLE,
+  collectionTreeIds,
   creatorFor,
   fieldsFor,
+  heldByProject,
   itemTypeFor,
   lookupIdentifier,
   noteDate,
@@ -63,7 +66,11 @@ export interface FiledPaper {
 }
 
 export interface FilingResult {
-  /** "Research Studio / Agent gaps", for the sentence the window shows. */
+  /**
+   * "Research Studio / Agent gaps", or "Research Studio / Agent gaps (ICML
+   * 2026)" when some of the batch went into venue folders under it, for the
+   * sentence the window shows.
+   */
   collectionPath: string;
   filed: FiledPaper[];
   failures: Array<{ paperId: string; title: string; message: string }>;
@@ -157,12 +164,26 @@ function filingCollection(libraryID: number, projectName: string): AnyCollection
   );
 }
 
-const inCollection = (item: Zotero.Item, collection: AnyCollection): boolean =>
-  (item.getCollections() as number[]).includes(collection.id);
+/**
+ * Every collection id the project reaches: its own, and the venue folders
+ * underneath it.
+ *
+ * Read once per call rather than per paper -- the tree is the same for all of
+ * them, and `getByParent` is a cache lookup each time.
+ */
+function projectTreeIds(collection: AnyCollection): Set<number> {
+  return collectionTreeIds(collection.id, (id) =>
+    ((Zotero.Collections.getByParent(id) || []) as AnyCollection[]).map((child) => child.id),
+  );
+}
+
+const inCollectionTree = (item: Zotero.Item, treeIds: ReadonlySet<number>): boolean =>
+  heldByProject(item.getCollections() as number[], treeIds);
 
 /**
  * What the library says about every paper the state claims to have filed:
- * the key of the item sitting in `Research Studio / <project>`, or null.
+ * the key of the item sitting in `Research Studio / <project>` or in one of
+ * its venue folders, or null.
  *
  * Null for the whole call -- not an empty map -- when the library cannot be
  * addressed. The difference matters more than anything else here: an empty
@@ -204,6 +225,18 @@ export async function filedItemVerdicts(
     Zotero.logError(error as Error);
     return null;
   }
+  // A venue sweep files into `<project> / ICML 2026`, so the question is
+  // whether the item is anywhere in the project's tree, not whether it is in
+  // the one collection at the top of it.
+  let treeIds: ReadonlySet<number> = new Set<number>();
+  if (collection) {
+    try {
+      treeIds = projectTreeIds(collection);
+    } catch (error) {
+      Zotero.logError(error as Error);
+      return null;
+    }
+  }
   const verdicts = new Map<string, string | null>();
   for (const paper of papers) {
     if (!collection) {
@@ -215,7 +248,7 @@ export async function filedItemVerdicts(
       const item = key
         ? usable(await itemByKey(libraryID, key))
         : await alreadyInLibrary(libraryID, paper);
-      verdicts.set(paper.id, item && inCollection(item, collection) ? item.key : null);
+      verdicts.set(paper.id, item && inCollectionTree(item, treeIds) ? item.key : null);
     } catch (error) {
       Zotero.logError(error as Error);
     }
@@ -543,10 +576,22 @@ export async function fileKeptPapers(
   const libraryID = userLibraryId();
   const parent = await collectionNamed(libraryID, LIBRARY_PARENT, null);
   const collection = await collectionNamed(libraryID, projectName || "Untitled project", parent);
-  const result: FilingResult = {
-    collectionPath: `${LIBRARY_PARENT} / ${collection.name}`,
-    filed: [],
-    failures: [],
+  const base = `${LIBRARY_PARENT} / ${collection.name}`;
+  const result: FilingResult = { collectionPath: base, filed: [], failures: [] };
+
+  // A conference is read over several sweeps, so its folder is found or made
+  // once and reused: asking for it per paper would be a Zotero lookup each
+  // time, and a creation race the first time.
+  const venueCollections = new Map<string, AnyCollection>();
+  const usedVenues = new Set<string>();
+  const venueCollection = async (name: string): Promise<AnyCollection> => {
+    const held = venueCollections.get(name);
+    if (held) {
+      return held;
+    }
+    const made = await collectionNamed(libraryID, name, collection);
+    venueCollections.set(name, made);
+    return made;
   };
 
   for (const { paper, candidate } of papers) {
@@ -579,7 +624,14 @@ export async function fileKeptPapers(
       for (const tag of tags) {
         item.addTag(tag);
       }
-      item.addToCollection(collection.id);
+      // A paper a venue accepted goes in that venue's folder; everything else
+      // stays at the top of the project, where it has always gone.
+      const venue = venueFolderName(paper, candidate);
+      const target = venue ? await venueCollection(venue) : collection;
+      if (venue) {
+        usedVenues.add(venue);
+      }
+      item.addToCollection(target.id);
       await item.saveTx();
       // Including the paper the user already had: an item they saved for its
       // metadata is still an item `/read` cannot open, and the whole point of
@@ -603,6 +655,12 @@ export async function fileKeptPapers(
         message: errorMessage(error),
       });
     }
+  }
+  // Naming the venues is the difference between "it went in the project" and
+  // "I can find it": the user who swept two conferences this week needs to
+  // know which folder this batch landed in.
+  if (usedVenues.size) {
+    result.collectionPath = `${base} (${[...usedVenues].sort().join(", ")})`;
   }
   return result;
 }

@@ -282,6 +282,70 @@ export interface KeptPaper {
   candidate: CandidateRecord;
 }
 
+/* ------------------------------------------------- where a project reaches */
+
+/**
+ * How deep a collection tree is walked before Paperly stops.
+ *
+ * A guard, not a limit anybody should reach: `Research Studio / <project> /
+ * <venue>` is three. Zotero does not make cycles, but this walk is fed by a
+ * lookup rather than by a tree it owns, and a walk that cannot end is a frozen
+ * window rather than a wrong answer.
+ */
+const MAX_DEPTH = 32;
+
+/**
+ * Every collection id in a project's tree: the project's own collection and
+ * everything filed underneath it.
+ *
+ * This exists because a swept paper no longer sits in the project's collection
+ * itself -- it sits in `<project> / ICML 2026`. "Filed" has always meant "in
+ * the project's collection" (libraryLink.ts), and reading that as the one
+ * collection id would make every swept paper look as if the user had dragged
+ * it out: the marker cleared, `added_to_library` reset, and the studio
+ * offering to add papers it had just added. That failure has happened here
+ * once already, on 16 rows at once, which is why the rule is widened before
+ * anything is filed deeper.
+ *
+ * Taking the children through a lookup rather than calling Zotero keeps the
+ * walk testable; the caller passes Zotero's own.
+ */
+export function collectionTreeIds(
+  rootId: number,
+  childrenOf: (id: number) => readonly number[],
+): Set<number> {
+  const ids = new Set<number>([rootId]);
+  let frontier = [rootId];
+  for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth += 1) {
+    const next: number[] = [];
+    for (const id of frontier) {
+      for (const child of childrenOf(id) || []) {
+        // A child already seen is a cycle or a diamond; either way it has been
+        // walked, and walking it again is the part that never ends.
+        if (!ids.has(child)) {
+          ids.add(child);
+          next.push(child);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return ids;
+}
+
+/**
+ * Whether an item sitting in these collections is one this project holds.
+ *
+ * One collection in common is enough: an item may be filed in several, and the
+ * user's other shelves are their own business.
+ */
+export function heldByProject(
+  itemCollectionIds: readonly number[],
+  projectTreeIds: ReadonlySet<number>,
+): boolean {
+  return (itemCollectionIds || []).some((id) => projectTreeIds.has(id));
+}
+
 /**
  * The kept papers that are not in the library yet.
  *
