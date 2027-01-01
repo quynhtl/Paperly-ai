@@ -1991,6 +1991,79 @@ and an edition.
 `countsLine` say "330 accepted papers: 330 accepted". It now drops the
 breakdown when the breakdown is the total.
 
+## What a conference is worth: CORE's rank
+
+A venue line said where a paper appeared and what happened to it there, and
+left the reader to know by heart whether that venue is one of the ones that
+matter. `venueRank.ts` carries CORE's answer, and the digest line reads
+`EMNLP 2026 · A* · main`.
+
+**A table in the code, read once by hand.** CORE2023, from
+`portal.core.edu.au/conf-ranks/?search=<acronym>&by=acronym&source=CORE2023`,
+one query per acronym on 2027-01-01, taking column 2 as the acronym and column
+4 as the rank:
+
+| Rank | Venues |
+| --- | --- |
+| A* | ICML, ICLR, NeurIPS, CVPR, ECCV, ICCV, ACL, EMNLP, AAAI, KDD |
+| A | AISTATS, NAACL, UAI |
+
+**No fetch at run time, ever.** A ranking is republished every few years; asking
+a portal for it while the user works would buy nothing but a slow digest and a
+blank line on the day the portal is down. It goes out of date through a commit,
+and `CORE_SOURCE` carries the ranking and the day it was read into the chip's
+own tooltip, so a grade that has gone stale can be dated by the person reading
+it rather than taken on faith.
+
+**COLM is absent and stays absent.** It began after CORE2023 was published.
+"Not ranked" is a true answer about the ranking, and a neighbouring
+conference's grade is not a stand-in for it; nothing is drawn at all, not a
+dash and not "unranked", because an empty slot invites somebody to fill it.
+Findings falls out of the same rule without needing one of its own.
+
+### Only a paper the conference actually took
+
+`acceptedVenue` is the guard, and it exists because of a mistake venue folders
+had to be stopped from making. An arXiv row carries a `venue` field, and for a
+preprint it is often the conference the authors are *aiming* at. An A* beside
+that line would dress a submission up as an acceptance -- the one thing this
+line must never do. So acceptance has to be evidenced:
+
+1. `source === "venue"`: the row came out of the conference's own program, so
+   the conference itself says it is in (ADR-0010).
+2. A label `<decision>@<venue>` whose venue half matches the paper's venue:
+   Semantic Scholar knew the paper appeared at ICLR and the scout labelled it
+   so. A label naming a *different* venue says nothing about this one.
+3. Otherwise nothing.
+
+Measured on the dev profile on 2027-01-01: of 359 papers from arXiv, Semantic
+Scholar and Hugging Face, **none** names a ranked conference in either field --
+arXiv rows say "arXiv", Semantic Scholar rows say
+"Knowledge-Based Systems". So today this rule changes not one line. It is the
+guard for the day one of those sources starts filling `venue` in hopefully, and
+it was cheaper to write now than to find later.
+
+### Where it shows, and how loudly
+
+The rank sits between the venue and the decision -- `EMNLP 2026 · A* · main` --
+because it is a fact about the venue and reads as one there; next to the
+decision it would look like part of what the conference said about this paper.
+
+On a venue chip it is smaller and quieter than the name. At the same size
+"ICML A*" reads as a single string, as though the grade were part of what the
+conference is called, and the chip is the thing being aimed at. The blocked
+chips carry it too: CVPR, AAAI and KDD are A* venues Paperly cannot sweep, and
+saying both at once is more use than saying either.
+
+The rank is never written into the box. Clicking `EMNLP A*` still types
+exactly "EMNLP", because the grade is read off the name rather than being part
+of it, through the venue chips' own parser (`splitVenueText`) so that what the
+picker offers and what carries a grade cannot disagree.
+
+Nothing scores on it. `quality` still comes off the label (`qualityFromLabel`),
+unchanged: folding a venue's reputation into the score is a different decision,
+and one that would need measuring before it was made.
+
 ## A conference is not a day: venue folders
 
 A sweep sees a slice of a conference, and nothing in the window said so.

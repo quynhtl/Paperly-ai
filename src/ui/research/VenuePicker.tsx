@@ -10,11 +10,18 @@
 // measurement that rules it out. Leaving them out would be tidier and would
 // answer none of "where is CVPR" -- the question that gets asked of a list
 // that quietly omits the biggest vision conference there is.
+//
+// Each chip carries CORE's grade, smaller and quieter than the name: it is an
+// annotation on the conference, not part of what it is called, and a chip that
+// sets the two in the same type reads as though "ICML A*" were the venue. A
+// conference CORE2023 does not rank shows nothing at all -- no placeholder,
+// because "not ranked" is a fact about the ranking and a dash is a shrug.
 
 import React from "react";
 import { isVenueName, splitVenueText, venueYearChoices, withVenueName, withVenueYear } from "../../modules/research/venuePick";
 import { venueChoices } from "../../modules/research/venueProgram";
 import type { VenueChoice } from "../../modules/research/venueProgram";
+import { CORE_SOURCE, venueRank } from "../../modules/research/venueRank";
 import { researchStrings } from "./researchStrings";
 
 export interface VenuePickerProps {
@@ -40,6 +47,22 @@ export function VenuePicker({ value, disabled, isZh, onChange }: VenuePickerProp
   const year = splitVenueText(value).year;
   const of = (kind: VenueChoice["kind"]) => choices.filter((choice) => choice.kind === kind);
 
+  // Read off the venue's name, and never written into the box: clicking a
+  // chip still types exactly "ICML". The tooltip carries the ranking and the
+  // day it was read, so a grade that has gone stale can be dated by the user
+  // rather than taken on faith.
+  const rankOf = (name: string) => {
+    const rank = venueRank(name);
+    return rank ? (
+      <span
+        className="pr-chip-rank"
+        title={strings.venues.rankSource(rank, CORE_SOURCE.ranking, CORE_SOURCE.measuredAt)}
+      >
+        {rank}
+      </span>
+    ) : null;
+  };
+
   const venueChip = (choice: VenueChoice) => (
     <button
       aria-pressed={isVenueName(value, choice.name)}
@@ -50,6 +73,7 @@ export function VenuePicker({ value, disabled, isZh, onChange }: VenuePickerProp
       type="button"
     >
       {choice.name}
+      {rankOf(choice.name)}
     </button>
   );
 
@@ -78,6 +102,7 @@ export function VenuePicker({ value, disabled, isZh, onChange }: VenuePickerProp
           // the tool's own wording, measurement and date included.
           <span className="pr-chip pr-chip--blocked" key={choice.name} title={choice.reason}>
             {choice.name}
+            {rankOf(choice.name)}
           </span>
         ))}
       </Row>

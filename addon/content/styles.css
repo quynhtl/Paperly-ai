@@ -2322,6 +2322,25 @@
 .paperly-research .pr-venues button.pr-chip:hover:not(:disabled) {
   background: var(--pr-hover);
 }
+/* CORE's grade, on a venue chip. Smaller and quieter than the name, because it
+   annotates the conference rather than being part of what it is called: at the
+   same size "ICML A*" reads as one string, and the chip is the thing being
+   aimed at. A conference CORE does not rank renders nothing here at all. */
+.paperly-research .pr-chip-rank {
+  margin-left: 4px;
+  color: var(--pr-muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+  cursor: help;
+}
+/* On the chip that is selected, the name takes the accent and the grade has to
+   stay behind it rather than competing with it. */
+.paperly-research .pr-chip--on .pr-chip-rank {
+  opacity: 0.75;
+}
+
 /* Nothing happens when it is clicked, so it must not look like the others:
    dashed, muted, and no hover. The reason is in its title. */
 .paperly-research .pr-chip--blocked {

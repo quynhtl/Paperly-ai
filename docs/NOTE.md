@@ -46,6 +46,23 @@ usually the whole problem.
 | Bold, italic, links, code and highlights | `src/modules/readerNoteEditing.ts` (the commands), `src/ui/noteBlocks.ts` (what is stored) |
 | The eight highlight colours | `NOTE_HIGHLIGHTS` in `src/ui/noteColors.ts` |
 
+Research Studio is a surface of its own, and `RESEARCH-STUDIO.md` is its long
+answer. These are the rows you need to find the file at all:
+
+| On screen | Owner |
+| --- | --- |
+| The Studio window and which tab is open | `src/ui/research/ResearchStudio.tsx` |
+| A flow's box, its Run button, the venue chips, the sweep line | `src/ui/research/FlowRunner.tsx` |
+| Which conferences can be swept, and what a sweep of one carries | `MINICONF`, `ANTHOLOGY`, `PMLR`, `NO_SOURCE` in `src/modules/research/venueProgram.ts` |
+| What a venue chip offers | `venueChoices()` in the same file — built from those registries, never a second list |
+| CORE's grade on a chip and under a paper | `src/modules/research/venueRank.ts` |
+| The line under a paper's title in the digest | `src/modules/research/paperMeta.ts` |
+| Which folder a scored paper lands in | `src/modules/research/venueFolder.ts`, `corpusTree.ts` |
+| How much of a venue a project has covered | `src/modules/research/venueSweep.ts` |
+| Every string the Studio shows, in both languages | `src/ui/research/researchStrings.ts` |
+| The tools the coordinator and its subagents can call | `src/modules/research/mcp/researchStateTools.ts`, `mcp/scholarSearchTools.ts` |
+| What the flows are told to do | `addon/research-workspace/` — bump `VERSION.txt` or the change does not reach a profile |
+
 `WebAIWorkspace.tsx` is ~10,000 lines and holds nearly all behaviour. That is a
 known problem, not a design; see the Known issues list in `PAPERLY-FORK.md`.
 
@@ -551,6 +568,31 @@ A XUL splitter negotiated with `#tabs-deck`'s `min-width` and the drag stopped
 well short of what was asked for; the handle sets `column.style.width` directly
 so the result no longer depends on guessing which constraint binds.
 
+### Add a conference a sweep can read
+
+One entry in `MINICONF`, `ANTHOLOGY` or `PMLR` in
+`src/modules/research/venueProgram.ts`, whichever publishes the best open list
+for it. The chips read those same registries through `venueChoices()`, so the
+picker follows without a second list to keep in step — that drift is the
+failure the chips exist to end. A venue with no readable list goes in
+`NO_SOURCE` **with the measurement that rules it out**, because the next person
+to ask will otherwise spend the same afternoon finding out (ADR-0010).
+
+### Change or update a conference's rank
+
+`CORE2023` in `src/modules/research/venueRank.ts`, and `CORE_SOURCE.measuredAt`
+in the same file. Nothing fetches it: a ranking is republished every few years,
+and the date in `CORE_SOURCE` reaches the user through the chip's tooltip, so
+updating the table and not the date tells them a lie with a straight face. A
+conference the ranking does not cover is simply absent — see the Traps.
+
+### Change what a conference sweep refuses to show again
+
+`selectVenueRows` in `venueProgram.ts` decides, from `query.held`;
+`heldVenueRows` in `mcp/researchStateStore.ts` is where `held` comes from; and
+`researchService.ts` is where the project reaches the scholar server at all
+(ADR-0012). Widening what that server may know is an ADR, not an edit.
+
 ---
 
 ## Traps
@@ -862,7 +904,59 @@ silently. Build the section, append it, then do the risky work in a `try`.
 (`EventBus.getInstance()`). Anything that must stay within one window — a frame
 event, a per-column state change — is dispatched on the element, not the bus.
 
+### Research Studio
+
+**A `venue` field is not an acceptance.** An arXiv row carries one, and for a
+preprint it is usually the conference the authors are *aiming* at. Anything
+that reads a paper as belonging to a conference has to check the evidence
+first: `venueFolderName` takes only `source === "venue"`, and `acceptedVenue`
+(`venueRank.ts`) takes that or a label naming the same venue. Skip the check
+and a folder fills with papers the conference never took, or an A\* appears
+beside a submission. Both were one line away from happening.
+
+**`venue_program` hides rows, and the order it does it in is the feature.**
+Fetch, then cache, then filter — the six-hour cache holds the venue's program,
+never one project's view of it, or project A is served project B's idea of what
+is left. And the hiding happens **before** `limit`, or a 25-row answer comes
+back with 12 rows the project had already read, which is precisely what the
+filter exists to prevent.
+
+**`snapshot.corpus` and `snapshot.venueSweeps` hold every project**, not the
+chosen one. All papers is deliberately a tree over all of them. Anything about
+the *current* project has to filter by `snapshot.projectId` first, or two
+projects that both swept ICML 2026 are silently added together.
+
+**A prompt change does not reach anybody until `VERSION.txt` moves.**
+`addon/research-workspace/` is copied into a profile once and stamped; the copy
+is only refreshed when the stamp differs. Editing an agent or a command and
+leaving the version alone means every existing profile keeps running the old
+words, and the change looks like it had no effect.
+
+**A rule that lives only in a prompt is worth about 93%.** Measured: the scout
+was told to skip papers it had already scored, called the tool that says which
+those are, and still spent 4 of 43 scoring slots on them. When a rule has to
+hold, put it where the data is handed over — which is why `venue_program` now
+does the skipping itself. Prompts are still where the *reason* goes.
+
+**`candidates` is a history, on purpose.** A paper may be scored by several
+runs and `getCandidates` returns them all; nothing may "fix" that into one row
+per paper. `write_candidates` marks a row scored before and writes it anyway.
+
 ---
+
+## Changed on 2027-01-01
+
+| Commit | Change |
+| --- | --- |
+| `ebecbff` | `venue_program` leaves out the rows a project already scored, so a second sweep of a conference reads new papers (ADR-0012) |
+| `ebecbff` | `write_candidates` marks a row that an earlier run had already scored, and writes it anyway |
+| `ebecbff` | The Flow tab says how far a sweep has got, with every spent match word listed |
+| *(this change)* | CORE2023's grade beside a venue and on the venue chips, for papers a conference actually took |
+
+Two new files: `src/modules/research/venueRank.ts` (the table, its source and
+the day it was read) and the sweep filter, which lives inside
+`selectVenueRows`. The reasoning is in `RESEARCH-STUDIO.md` and in ADR-0012;
+the parts that are easy to undo by accident are in the Traps above.
 
 ## Changed on 2026-09-27
 

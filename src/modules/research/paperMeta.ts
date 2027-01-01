@@ -4,6 +4,7 @@
 // and what not to repeat -- and that is worth testing without a window.
 
 import type { CandidateRecord, PaperRecord } from "./types";
+import { paperRank } from "./venueRank.ts";
 
 const MONTHS = [
   "January",
@@ -90,6 +91,12 @@ export function labelDecision(label: string, venue: string): string {
  * almost never said where anything appeared. Both are shown now, because they
  * answer different questions: the venue is where it was published, the label is
  * what happened to it there.
+ *
+ * CORE's grade sits between them -- "EMNLP 2026 · A* · main" -- because it is a
+ * fact about the venue and reads as one there, where next to the decision it
+ * would look like part of what the conference said about this paper. Only a
+ * paper the conference actually accepted gets one; `paperRank` is where that
+ * is decided, and for everything else this adds nothing to the line.
  */
 export function paperMeta(paper: PaperRecord, candidate: CandidateRecord): string {
   const authors =
@@ -103,6 +110,7 @@ export function paperMeta(paper: PaperRecord, candidate: CandidateRecord): strin
     authors,
     readableDate(paper.published, paper.year),
     venue,
+    paperRank(paper, candidate) ?? "",
     labelDecision(label, venue),
   ]
     .filter(Boolean)

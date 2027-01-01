@@ -90,7 +90,8 @@ test("the decision survives when the label repeats the venue", () => {
       paper({ authors: ["Ada Lovelace"], published: "", year: 2026, venue: "ICML 2026" }),
       candidate({ label: "spotlight@ICML 2026" }),
     ),
-    "Ada Lovelace · 2026 · ICML 2026 · spotlight",
+    // CORE's grade sits between the venue and what the venue decided.
+    "Ada Lovelace · 2026 · ICML 2026 · A* · spotlight",
   );
 });
 
@@ -115,7 +116,7 @@ test("a paper keeps its own label when the run that rescored it had none", () =>
     paper({ venue: "ICML 2026", label: "oral@ICML 2026" }),
     candidate({ label: "" }),
   );
-  assert.match(line, /ICML 2026 · oral$/);
+  assert.match(line, /ICML 2026 · A\* · oral$/);
   assert.equal(line.match(/ICML 2026/g).length, 1, line);
 
   // The run's own label still wins while it has one.
@@ -128,4 +129,54 @@ test("a paper keeps its own label when the run that rescored it had none", () =>
 test("three authors are named, a fourth becomes et al.", () => {
   assert.match(paperMeta(paper(), candidate()), /Grace Hopper et al\./);
   assert.doesNotMatch(paperMeta(paper({ authors: ["Ada Lovelace"] }), candidate()), /et al\./);
+});
+
+/* ------------------------------------------------------ the venue's rank */
+
+test("a conference CORE ranks wears its rank, between venue and decision", () => {
+  assert.equal(
+    paperMeta(
+      paper({ source: "venue", authors: ["Ada Lovelace"], published: "", venue: "EMNLP 2026", label: "main@EMNLP 2026" }),
+      candidate({ label: "main@EMNLP 2026" }),
+    ),
+    "Ada Lovelace · 2026 · EMNLP 2026 · A* · main",
+  );
+  assert.match(
+    paperMeta(
+      paper({ source: "venue", venue: "UAI 2026", label: "accepted@UAI 2026" }),
+      candidate({ label: "accepted@UAI 2026" }),
+    ),
+    /UAI 2026 · A · accepted$/,
+  );
+});
+
+test("a conference CORE2023 does not rank changes nothing about the line", () => {
+  // COLM is not in CORE2023. The line is exactly what it was before ranks
+  // existed -- no placeholder, no empty separator.
+  assert.equal(
+    paperMeta(
+      paper({ source: "venue", authors: ["Ada Lovelace"], published: "", venue: "COLM 2026", label: "accepted@COLM 2026" }),
+      candidate({ label: "accepted@COLM 2026" }),
+    ),
+    "Ada Lovelace · 2026 · COLM 2026 · accepted",
+  );
+  // And an ordinary journal row is untouched.
+  assert.equal(
+    paperMeta(
+      paper({ source: "s2", authors: ["Ada Lovelace"], published: "", venue: "Knowledge-Based Systems" }),
+      candidate({ label: "journal" }),
+    ),
+    "Ada Lovelace · 2026 · Knowledge-Based Systems · journal",
+  );
+});
+
+test("a preprint hoping for a conference is not dressed up as an acceptance", () => {
+  // arXiv fills `venue` with the conference a paper is aiming at. An A* here
+  // would claim an acceptance the conference never granted.
+  const line = paperMeta(
+    paper({ authors: ["Ada Lovelace"], published: "", venue: "ICML 2026" }),
+    candidate({ label: "preprint" }),
+  );
+  assert.equal(line, "Ada Lovelace · 2026 · ICML 2026 · preprint");
+  assert.ok(!line.includes("A*"));
 });
