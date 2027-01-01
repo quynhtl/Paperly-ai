@@ -162,6 +162,8 @@ export interface ResearchStrings {
     titlesOnly: string;
     blocked: string;
     year: string;
+    /** The tooltip on a chip's rank: which ranking said so, and when it was read. */
+    rankSource(rank: string, ranking: string, measuredAt: string): string;
   };
   /** How far this project has got with the venue in the box. */
   sweepSoFar: {
@@ -381,6 +383,9 @@ const en: ResearchStrings = {
     titlesOnly: "Titles only",
     blocked: "Cannot sweep",
     year: "Year",
+    rankSource: (rank: string, ranking: string, measuredAt: string) =>
+      `${ranking} ranks this conference ${rank}. Read from portal.core.edu.au on ${measuredAt}; ` +
+      "Paperly keeps the table in its own code and never fetches it while you work.",
   },
   sweepSoFar: {
     scored: (scored: number, accepted: number, sweeps: number) =>
@@ -555,6 +560,8 @@ const zh: ResearchStrings = {
     titlesOnly: "仅标题",
     blocked: "无法扫描",
     year: "年份",
+    rankSource: (rank: string, ranking: string, measuredAt: string) =>
+      `${ranking} 把这个会议评为 ${rank}。${measuredAt} 读自 portal.core.edu.au；这张表存在 Paperly 自己的代码里，运行时不会联网取。`,
   },
   sweepSoFar: {
     scored: (scored: number, accepted: number, sweeps: number) =>

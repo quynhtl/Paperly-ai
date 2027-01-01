@@ -937,6 +937,13 @@ wrong, so the chips above its box are checked by hand and by eye.
 13. Narrow the window until the pane is about 600 px. The rows stay five, the
     chips wrap, and the labels keep their own column -- no chip is clipped and
     no row turns into a horizontal scroll.
+13b. Every chip CORE2023 ranks carries its grade, smaller and fainter than the
+    name: `ICML A*`, `UAI A`, and `CVPR A*` among the greyed ones. `Findings`
+    and `COLM` carry nothing -- not a dash, not "unranked". Hover a grade: the
+    tooltip names CORE2023 and the day the table was read. Click `EMNLP A*`:
+    the box reads "EMNLP", never "EMNLP A*". In the digest, a swept paper's
+    line reads `EMNLP 2026 · A* · main`, while an arXiv preprint whose venue
+    field says `ICML 2026` shows no grade at all.
 14. `UAI 2026` runs: the rows carry no decision (every label is `accepted@UAI
     2026`) and the answer says so, and says the rows are titles only. `UAI
     2027` fails with PMLR having no volume for it yet, not with a 404 about a
