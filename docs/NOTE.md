@@ -914,14 +914,6 @@ first: `venueFolderName` takes only `source === "venue"`, and `acceptedVenue`
 and a folder fills with papers the conference never took, or an A\* appears
 beside a submission. Both were one line away from happening.
 
-**The arXiv throttle hangs off the identity of the `ScholarDependencies`
-object**, in a `WeakMap` in `scholarSearchTools.ts`. One object for the app is
-what makes a whole flow — and filing a paper beside it — count as one caller,
-which is what arXiv's terms ask for. Never build one per request. Anything that
-genuinely is per request, like the project a flow runs for, goes as a **second
-argument** (`ScholarProject`); that is the shape ADR-0012 chose, and the reason
-it did not have to break anything.
-
 **`venue_program` hides rows, and the order it does it in is the feature.**
 Fetch, then cache, then filter — the six-hour cache holds the venue's program,
 never one project's view of it, or project A is served project B's idea of what
@@ -956,9 +948,9 @@ per paper. `write_candidates` marks a row scored before and writes it anyway.
 
 | Commit | Change |
 | --- | --- |
-| *(this change)* | `venue_program` leaves out the rows a project already scored, so a second sweep of a conference reads new papers (ADR-0012) |
-| *(this change)* | `write_candidates` marks a row that an earlier run had already scored, and writes it anyway |
-| *(this change)* | The Flow tab says how far a sweep has got, with every spent match word listed |
+| `ebecbff` | `venue_program` leaves out the rows a project already scored, so a second sweep of a conference reads new papers (ADR-0012) |
+| `ebecbff` | `write_candidates` marks a row that an earlier run had already scored, and writes it anyway |
+| `ebecbff` | The Flow tab says how far a sweep has got, with every spent match word listed |
 | *(this change)* | CORE2023's grade beside a venue and on the venue chips, for papers a conference actually took |
 
 Two new files: `src/modules/research/venueRank.ts` (the table, its source and
