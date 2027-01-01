@@ -983,6 +983,28 @@ A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in
 `RESEARCH-STUDIO.md` for that.
 
+### Reaching the dev instance's own endpoints
+
+**Only one process can hold port 23119.** If the installed
+`/Applications/Paperly.app` is running, it has that port, the dev instance
+never gets it, and a `curl` to 23119 is a request against the user's **real
+library**. Check before trusting an answer:
+
+```bash
+lsof -nP -iTCP:23119 -sTCP:LISTEN     # which pid owns it
+```
+
+Give the dev profile a port of its own instead of closing the real app:
+
+```bash
+echo 'user_pref("extensions.zotero.httpServer.port", 23129);' \
+  >> "$HOME/Library/Application Support/Paperly/Profiles/paperly-dev/prefs.js"
+```
+
+`serverPort()` reads that pref, so the MCP config a flow is given follows it
+without anything else to change. The token is in the same `prefs.js`, under
+`zotero-webai.agent.research.token`.
+
 ## Debugging
 
 Zotero launches with `-jsconsole`; errors appear there. The launcher also writes
