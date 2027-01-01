@@ -2083,6 +2083,124 @@ subtree rule in both directions, the sweep merge, and both tools.
 
 Not checked: the window itself, and a kept paper actually landing in
 `Research Studio / <project> / ICML 2026`. Both need a run in the app.
+
+## A second sweep does not re-read the first one's slice
+
+The rule above -- a paper already scored does not get a scoring slot again --
+held for one run and then leaked. The ICML sweep of 2026-12-20 was measured
+afterwards: `scout` **did** call `get_candidates`, and still spent **4 of 43
+slots** on papers it had already scored, three of them with an unchanged label,
+so the label exception did not even apply. About 7%.
+
+That is what a rule living in a prompt is worth. And the slots are not the
+expensive part: `venue_program` answers with about twenty rows out of
+thousands, so a row that should not have been there cost a row that should
+have, before any judgement was made at all.
+
+**So the venue hides them** (ADR-0012). `venue_program` leaves out the rows
+this project already holds for this venue, counts them, and says so.
+
+### Why that needed a decision
+
+`scholar_search` deliberately sees nothing of a project. The comment that says
+so gave two reasons, and measuring them showed they are not the same kind of
+thing:
+
+- **The arXiv throttle must span a flow.** True, and the reason it is true is
+  that the throttle hangs off the *identity* of the `ScholarDependencies`
+  object in a `WeakMap`. A second argument, per request, does not touch it. One
+  dependency object, one queue, one caller as far as arXiv is concerned --
+  unchanged.
+- **"Every tool here takes its ids explicitly, so none needs context."** A
+  design principle, not a constraint. It is this that changed, for one tool.
+
+`X-Paperly-Project` was already on every request to the scholar endpoint
+(`researchFlags.ts`), and `researchEndpoints.ts` already read it into
+`context.projectId`. The header was never the missing piece.
+
+### What it knows, and how little that is
+
+One function, one venue, read-only: `heldVenueRows(projectId, venue)` answers
+`source_id -> label` and nothing else. It arrives as `ScholarProject`, kept
+apart from `ScholarDependencies` precisely because the two have different
+lifetimes -- the dependencies are the app's, the project is the request's.
+
+A subagent holding only `mcp__scholar_search__*` can now infer that this project
+has read some of venue X. It cannot reach the question, the scope, the scores,
+the reasons, any other source, or any write. A test calls the other six tools
+with the port attached and asserts none of them touches it, so the boundary
+cannot drift without something going red.
+
+### Three things that are easy to get wrong here
+
+**Hiding before the limit, not after.** Twelve held rows and thirty new ones
+with `limit: 25` must answer with 25 new rows. Filter after the cut and it
+answers with 13 -- the failure this feature exists to prevent, wearing the
+feature's own clothes.
+
+**The cache holds the venue, never a project's view of it.** The parsed program
+is cached for six hours under the venue's label; if the filtered rows were
+cached instead, project A would be served project B's idea of what is left.
+Order is: fetch, cache, filter.
+
+**"Nothing matches" and "nothing new" are different answers.** A sweep whose
+every matching row was already scored used to read as a venue with nothing on
+the subject. It now says the words are spent and points at `get_venue_sweeps`.
+That sentence is the one the user actually needed after the app was reset
+mid-sweep and nobody could say how far it had got.
+
+### The label exception comes free
+
+Nothing had to be written to protect the case the whole sweep exists for. The
+key is `(source="venue", source_id)` **plus the label matching**, so:
+
+- a paper the project knows as an arXiv preprint has a different identity and
+  was never a candidate for hiding;
+- a row the venue has promoted since -- `poster@ICML 2026` becoming
+  `oral@ICML 2026` -- carries a label that differs from the stored one, and
+  comes straight through.
+
+A row in `papers` with no candidate row of its own is hidden all the same: the
+noise gate took its score away with `drop_candidate`, but the scoring slot was
+spent and the paper was looked at. The dev profile holds exactly one of those
+among EMNLP 2026's 33 rows, so "33 hidden" against 32 scores is right, not a
+bug.
+
+### The other two layers
+
+`write_candidates` marks every row that this project scored in an earlier run
+(`[already scored in 2 earlier runs]`) and writes it anyway: `candidates` is a
+history, and a later run is allowed to think again. It is the only one of the
+three layers that catches a repeat from arXiv or Semantic Scholar, where there
+is no venue to do the hiding, and the only one that leaves a measurement in the
+transcript for next time.
+
+`scout.md` and `conference-sweep.md` were reworded to match, and nothing was
+added to make a prompt binding. A prompt that says "you must" is still a prompt.
+
+### How far a sweep has got, where the decision is taken
+
+The numbers were not missing. A venue folder in All papers has read
+`33 papers, 2 kept · of 3066 accepted · 1 sweep` since venue folders arrived,
+with the spent words in its tooltip. They were in the wrong place: the question
+they answer is "run it again, and with which words?", and that is asked at the
+Run button, in another tab.
+
+`SweepSoFar` draws them under the venue chips: the venue, how many of its
+papers this project has scored against the venue's own total, how many sweeps
+have run, and **every** spent word as a flat chip -- not a count with the rest
+folded away, because the list is the thing being read and a word you cannot see
+is a word you will spend again. A venue nobody has swept says so rather than
+showing zeroes, and a sweep that never read the venue's own total says that
+too, instead of reporting a conference with no papers.
+
+`sweepProgress` (`venueSweep.ts`) is pure and counts rows the way the venue
+folder does, through `venueFolderName`: only what a conference's own program
+produced. The call site filters `corpus` and `venueSweeps` down to the chosen
+project first -- both hold every project, because All papers is the one view
+that is not about the chosen one, and two projects may each have swept ICML 2026
+and hold their own slice of it.
+
 ## A paper nothing names, read anyway
 
 A conference sweep files a row that carries a title, some authors and a page on

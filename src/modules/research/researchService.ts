@@ -1731,10 +1731,22 @@ export function initResearch(): void {
         runOf,
         shell: { reviewCommand: reviewFlowCommand, runDirectory: flowRunDirectory, writeRunFile },
       }),
-    // The scholar tools take every id and keyword explicitly, so they need no
-    // flow or project context: one set of dependencies serves every call, and
-    // sharing it is what makes the arXiv throttle hold across a whole flow.
-    scholar: () => createScholarSearchHost(scholarDependencies()),
+    // Two lifetimes, deliberately. `scholarDependencies()` is one object for
+    // the whole app: the arXiv throttle is held against its identity in a
+    // WeakMap, so sharing it is what makes every call in a flow -- and filing a
+    // paper besides -- count as one caller, which is what arXiv's terms ask
+    // for. The project is the request's, because that is what the header says,
+    // and `venue_program` is the one tool given it (ADR-0012): it leaves out
+    // the rows this project already scored, so a second sweep of a conference
+    // reads new papers instead of the slice the first one read.
+    scholar: (context) =>
+      createScholarSearchHost(scholarDependencies(), {
+        projectId: context.projectId,
+        heldVenueRows: (venue) =>
+          context.projectId
+            ? lazyStore().heldVenueRows(context.projectId, venue)
+            : Promise.resolve([]),
+      }),
     token: researchToken,
   });
   // Phase 6. Off unless the user switched it on, so a user who never asked for

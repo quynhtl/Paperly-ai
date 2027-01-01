@@ -208,6 +208,21 @@ export interface ResearchStateStore {
   ): Promise<VenueSweepRecord | null>;
   getVenueSweeps(projectId: string): Promise<VenueSweepRecord[]>;
   /**
+   * Which rows of one venue this project already holds, and the label each is
+   * held under: `icml-2026-61062` -> `poster@ICML 2026`.
+   *
+   * This is the one thing scholar_search is allowed to know about a project
+   * (ADR-0012), and it is deliberately this shape: one venue per call, nothing
+   * but ids and labels, no scores, no reasons, no other source. `venue_program`
+   * reads it so a second sweep of a conference cannot hand back the slice the
+   * first one already read.
+   *
+   * A row counts as held once it is in `papers`, whether or not a score
+   * survived: `drop_candidate` takes the score row away and the scoring slot
+   * was spent all the same.
+   */
+  heldVenueRows(projectId: string, venue: string): Promise<{ sourceId: string; label: string }[]>;
+  /**
    * Takes a paper's row out of the newest scoring run, and answers whether
    * there was one. The noise gate reads the rows back and throws some away; it
    * had nothing to throw them away with, so a digest could only ever grow.

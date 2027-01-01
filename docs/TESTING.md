@@ -942,6 +942,36 @@ wrong, so the chips above its box are checked by hand and by eye.
     2027` fails with PMLR having no volume for it yet, not with a 404 about a
     file.
 
+### How far a sweep has got, and a sweep that repeats itself
+
+15. With a project that has swept a venue, open `Conference sweep` and click
+    that venue's chips. Under the box: the venue in bold, how many of its
+    papers this project has scored against the venue's own total, how many
+    sweeps have run, and **every** spent match word as a flat grey chip, with
+    one line saying why the words matter. Click a venue nobody has swept: the
+    line says so instead of showing zeroes. Clear the box: the whole line goes,
+    because half a name is not a question.
+16. Switch projects. The line follows the chosen project -- a venue two
+    projects have both swept shows each project's own count, never the sum.
+17. Ask the running app's own endpoint for a venue the project has swept,
+    with a `match` word `get_venue_sweeps` already lists:
+
+    ```bash
+    curl -s http://127.0.0.1:23119/paperly/scholar-search \
+      -H 'Content-Type: application/json' \
+      -H "X-Paperly-Token: $TOKEN" -H 'X-Paperly-Project: <project id>' \
+      --data-binary @- <<'JSON' | python3 -m json.tool
+    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"venue_program",
+     "arguments":{"venue":"EMNLP 2026","match":["agent memory"]}}}
+    JSON
+    ```
+
+    The answer says the matching rows were already scored and points at
+    `get_venue_sweeps`; it must not say "None of them match". Repeat with a
+    word no sweep has spent: new rows come back. Repeat with the
+    `X-Paperly-Project` header removed: the rows come back as they always did,
+    and the answer says it could not tell which project was asking.
+
 A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in
 `RESEARCH-STUDIO.md` for that.

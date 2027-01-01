@@ -23,15 +23,24 @@ reason per row, and nothing else.
    scored, whichever flow scored it. **A paper on that list does not get a
    scoring slot again**, and that is not a nicety: `digestPapers` is the cap on
    what one run may score, so every slot spent on a paper that was scored last
-   week is a paper this week never looks at. A venue is swept several times
-   with different words precisely to reach new papers, and a sweep that scores
-   the same rows again has done nothing.
+   week is a paper this week never looks at.
+
+   **`venue_program` now enforces this for venue rows itself**: it leaves out
+   the rows this project has already scored and tells you how many it left out,
+   so a second sweep of a conference reads new papers rather than the slice the
+   first one read. You still read `get_candidates`, because arXiv, Semantic
+   Scholar and Hugging Face have no such filter and that is where a repeat
+   comes from now. `write_candidates` marks any row that was scored before, so
+   check its answer: a row marked there is a slot you spent twice.
 
    **One exception, and it is the point of a venue sweep:** re-score a paper
    when its label has changed — a row you knew as `preprint` that
    `venue_program` now gives as `oral@ICML 2026`. That is the venue's verdict
    arriving, it changes `quality`, and it is the most valuable thing a sweep
-   finds. Write it with `write_candidates` as usual; `upsert_paper` keys on
+   finds. You do not have to protect that case at the venue: a row whose label
+   has changed is never one of the ones left out, and a paper the project knows
+   as an arXiv preprint has a different identity and was never hidden at all.
+   Write it with `write_candidates` as usual; `upsert_paper` keys on
    (source, source_id), so the label lands on the paper the project already
    has rather than on a second copy of it.
 5. `mcp__research_state__get_keynotes` and `get_clusters` — the corpus you are

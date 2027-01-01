@@ -527,6 +527,168 @@ test("a sweep still runs when the abstracts file is the thing that failed", asyn
   assert.match(result.text, /label: oral@ICML 2026/);
 });
 
+/* ----------------------------------------------- what a project has read */
+
+/** The one thing scholar_search may ask about a project (ADR-0012). */
+function project(rows, { id = "proj_1", fail = false } = {}) {
+  const asked = [];
+  return {
+    asked,
+    projectId: id,
+    heldVenueRows: async (venue) => {
+      asked.push(venue);
+      if (fail) {
+        throw new Error("state.sqlite is locked");
+      }
+      return rows;
+    },
+  };
+}
+
+test("a second sweep is not handed the slice the first one read", async () => {
+  clearVenueCache();
+  const held = project([
+    { sourceId: "icml-2026-66328", label: "oral@ICML 2026" },
+    { sourceId: "icml-2026-66333", label: "spotlight@ICML 2026" },
+  ]);
+  const result = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["agent"] },
+    deps(venueRoutes),
+    held,
+  );
+  assert.deepEqual(held.asked, ["ICML 2026"], "asked about this venue and nothing else");
+  assert.equal(result.isError, undefined);
+  // The venue's own numbers are untouched: three papers do match "agent".
+  assert.match(result.text, /3 of 6 papers match, 2 of them already scored by this project and left out; 1 shown/);
+  assert.match(result.text, /2 row\(s\) left out were scored by an earlier sweep/);
+  assert.ok(!result.text.includes("venue:icml-2026-66328"), "the row it already scored is gone");
+  assert.match(result.text, /venue:icml-2026-66341/, "and the one it has not is still here");
+});
+
+test("a row whose label changed comes back, because that is the verdict arriving", async () => {
+  clearVenueCache();
+  const held = project([
+    // Stored as a poster; the program now calls this one a spotlight.
+    { sourceId: "icml-2026-66341", label: "poster@ICML 2026" },
+    { sourceId: "icml-2026-66333", label: "spotlight@ICML 2026" },
+  ]);
+  const result = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["agent"] },
+    deps(venueRoutes),
+    held,
+  );
+  assert.match(result.text, /venue:icml-2026-66341/);
+  assert.match(result.text, /label: spotlight@ICML 2026/);
+  assert.match(result.text, /1 of them already scored/);
+  assert.match(result.text, /never left out/);
+});
+
+test("words with nothing new behind them say so, and say where the spent words are", async () => {
+  clearVenueCache();
+  const http = deps(venueRoutes);
+  const first = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http);
+  // What the answer showed, read back out of it: id and label per row, in the
+  // shape write_candidates would have stored them.
+  const rows = [...first.text.matchAll(/venue:(icml-\S+)[\s\S]*?label: (\S+@ICML 2026)/g)].map((hit) => ({
+    sourceId: hit[1],
+    label: hit[2],
+  }));
+  assert.equal(rows.length, 3);
+  const held = project(rows);
+
+  const again = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http, held);
+  assert.equal(again.isError, undefined);
+  assert.match(again.text, /All 3 rows matching \[agent\] were already scored by this project/);
+  // One row reads as one row: "All 1 rows" was in the first live answer.
+  const one = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: [rows[0].sourceId.includes("66328") ? "Omni-Perception" : "agent"] },
+    http,
+    project([rows.find((row) => row.sourceId.includes("66328"))]),
+  );
+  assert.match(one.text, /The one row matching \[Omni-Perception\] was already scored/);
+  assert.match(again.text, /get_venue_sweeps/);
+  assert.match(again.text, /no cursor/);
+  // Not the other miss: the venue does have papers about agents.
+  assert.ok(!again.text.includes("None of them match"));
+  assert.ok(!again.text.includes("Widen the words"));
+});
+
+test("a state that cannot be read hides nothing and says it hid nothing", async () => {
+  clearVenueCache();
+  const broken = project([], { fail: true });
+  const result = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["agent"] },
+    deps(venueRoutes),
+    broken,
+  );
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /could not read which rows this project already scored/);
+  assert.match(result.text, /state\.sqlite is locked/);
+  assert.match(result.text, /3 of 6 papers match; 3 shown/, "nothing hidden");
+});
+
+test("a call that names no project is answered, and told that nothing was hidden", async () => {
+  clearVenueCache();
+  const result = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, deps(venueRoutes));
+  assert.match(result.text, /named no project/);
+  assert.match(result.text, /3 of 6 papers match; 3 shown/);
+  // The same, when a project is passed but the header did not name one.
+  const anonymous = await callScholarSearchTool(
+    "venue_program",
+    { venue: "ICML 2026", match: ["agent"] },
+    deps(venueRoutes),
+    project([{ sourceId: "icml-2026-66328", label: "oral@ICML 2026" }], { id: null }),
+  );
+  assert.match(anonymous.text, /named no project/);
+  assert.match(anonymous.text, /venue:icml-2026-66328/);
+});
+
+test("no other tool is given anything about the project", async () => {
+  clearVenueCache();
+  const held = project([{ sourceId: "icml-2026-66328", label: "oral@ICML 2026" }]);
+  const http = deps({
+    ...venueRoutes,
+    "export.arxiv.org": { status: 200, text: fixture("arxiv-query.atom") },
+    "api.semanticscholar.org": { status: 200, text: JSON.stringify({ data: [], recommendedPapers: [] }) },
+    "huggingface.co": { status: 200, text: "[]" },
+  });
+  for (const [name, args] of [
+    ["arxiv_query", { categories: ["cs.AI"], keywords: ["memory"] }],
+    ["s2_recommend", { positiveIds: ["arXiv:2601.00001"] }],
+    ["s2_forpaper", { paperId: "arXiv:2601.00001" }],
+    ["s2_citations", { paperId: "arXiv:2601.00001" }],
+    ["s2_author_papers", { authorId: "1741101" }],
+    ["hf_daily", {}],
+  ]) {
+    await callScholarSearchTool(name, args, http, held);
+  }
+  // The port exists for one tool. If another ever reaches for it, this fails
+  // before the boundary ADR-0012 drew quietly moves.
+  assert.deepEqual(held.asked, []);
+});
+
+test("the cache holds the venue, never one project's view of it", async () => {
+  clearVenueCache();
+  const http = deps(venueRoutes);
+  const mine = project([{ sourceId: "icml-2026-66328", label: "oral@ICML 2026" }], { id: "proj_mine" });
+  const yours = project([], { id: "proj_yours" });
+
+  const first = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http, mine);
+  assert.ok(!first.text.includes("venue:icml-2026-66328"));
+  const fetches = http.calls.length;
+
+  // Same venue, same words, a different project: the program is served from
+  // the cache, and the row the other project had scored is here.
+  const second = await callScholarSearchTool("venue_program", { venue: "ICML 2026", match: ["agent"] }, http, yours);
+  assert.equal(http.calls.length, fetches, "no second fetch");
+  assert.match(second.text, /venue:icml-2026-66328/);
+  assert.match(second.text, /3 of 6 papers match; 3 shown/);
+});
+
 test("the Anthology's rows say they are volumes, not talks", async () => {
   clearVenueCache();
   const result = await callScholarSearchTool("venue_program", { venue: "ACL 2026", match: ["agent"] }, deps(venueRoutes));

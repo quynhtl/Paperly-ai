@@ -292,6 +292,12 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
             <FlowRunner
               argument={argument}
               canRun={canRun && !busy}
+              // This project's rows only. `corpus` and `venueSweeps` hold
+              // every project, because All papers is the one view that is not
+              // about the chosen project -- but "how far has this sweep got"
+              // is, and two projects may each have swept ICML 2026 and each
+              // hold their own slice of it.
+              corpus={snapshot.corpus.filter((entry) => entry.candidate.projectId === snapshot.projectId)}
               coverage={coverage}
               flow={openFlow}
               isZh={isZh}
@@ -300,6 +306,7 @@ export function ResearchStudio({ theme, isDark, isZh, onClose }: ResearchStudioP
               onRun={run}
               onStop={stopResearchFlow}
               run={shown}
+              venueSweeps={snapshot.venueSweeps.filter((sweep) => sweep.projectId === snapshot.projectId)}
             />
           ) : null}
 
