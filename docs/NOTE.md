@@ -557,18 +557,28 @@ so the result no longer depends on guessing which constraint binds.
 
 Each of these cost real debugging time. They look like ordinary code.
 
-**The scholar server cannot see a project, and that is deliberate.**
-`researchService.ts` builds `scholar: () => createScholarSearchHost(scholarDependencies())`
-from **one** dependency object shared by every call, and the comment above it
-says why: the scholar tools take every id and keyword explicitly, so they need
-no flow or project context, and sharing the object is what makes the arXiv
-throttle hold across a whole flow. `ScholarDependencies` has no store, no
-project id and no turn. The endpoint *does* read `X-Paperly-Project`
-(`researchEndpoints.ts`) and throws it away for this host. So any wish of the
-form "let `venue_program` skip what this project already scored" is a change to
-that boundary, not a small feature: it needs a per-project host, which costs
-the shared throttle, or a read-only lookup injected into the one that exists.
-Decide it in an ADR before writing code.
+**The scholar server sees exactly one thing about a project, and widening that
+is an ADR.** It used to see nothing, and the comment in `researchService.ts`
+gave two reasons that read as one: the scholar tools take every id and keyword
+explicitly, and one shared dependency object is what makes the arXiv throttle
+hold across a whole flow. Measuring them apart is what ADR-0012 turned on. The
+throttle hangs off the **identity** of `ScholarDependencies`, in a `WeakMap` in
+`scholarSearchTools.ts`, so a second argument passed per request never touches
+it; the other reason was a design principle, and that is the one that changed.
+
+What the server may now know is `heldVenueRows(projectId, venue)` -- the
+`source_id` and label of the rows one project already holds for one named
+venue -- reaching `venue_program`, and only `venue_program`, through a
+`ScholarProject` kept separate from the dependencies. Not the question, not the
+scope, not a score, not another source, and nothing writable. A test calls the
+other six tools with that port attached and asserts none of them reaches for
+it, so the boundary cannot drift quietly.
+
+So the rule still holds in the shape it was first written down: anything of the
+form "let the scholar tools see X of the project" is a boundary change, not a
+small feature. Do not fold it into `ScholarDependencies` -- one object per
+request is one arXiv queue per request, which is the thing the shared object
+exists to prevent -- and decide it in an ADR before writing code.
 
 **A venue program is cached by the venue's label, never by its url.** For
 miniconf and Anthology the url identifies the venue, so the url looked like a
