@@ -148,6 +148,16 @@ function attachColumnResize(
     handle.addEventListener("pointerup", onUp);
     handle.addEventListener("pointercancel", onUp);
   });
+
+  // A way back from a width that went wrong -- a drag that overshot, or a
+  // width restored from a wider screen than this one.
+  handle.addEventListener("dblclick", (event: MouseEvent) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    column.style.width = `${clampColumnWidth(win, DEFAULT_WIDTH)}px`;
+  });
 }
 
 /**

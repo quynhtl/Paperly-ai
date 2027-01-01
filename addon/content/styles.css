@@ -725,17 +725,44 @@
   min-width: 200px !important;
 }
 
+/* The handle between the paper and this panel. It used to be 5px of
+   transparent nothing pressed against the item pane's sidenav -- a column of
+   buttons with tooltips -- and grabbing it was mostly luck. The sidenav now
+   sits past this panel (client: xpcom/paperlySidenav.js), so the handle has
+   the boundary to itself, and it says where it is: a grip you can aim at.
+
+   Not widened past 10px with an overflowing hit area: a few pixels to the
+   left is where the item pane's scrollbar lives, and swallowing drags meant
+   for it would trade one unhittable target for another. */
 #zotero-webai-splitter-pane {
   background: transparent;
   cursor: ew-resize;
   flex: 0 0 auto;
   /* Never a window-drag region: on macOS that would swallow the drag. */
   -moz-window-dragging: no-drag;
-  width: 5px;
+  width: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease;
+}
+
+#zotero-webai-splitter-pane::after {
+  content: "";
+  width: 2px;
+  height: 32px;
+  border-radius: 1px;
+  background: rgba(127, 127, 127, 0.4);
+  transition: background 120ms ease, height 120ms ease;
 }
 
 #zotero-webai-splitter-pane:hover {
-  background: rgba(127, 127, 127, 0.35);
+  background: rgba(127, 127, 127, 0.18);
+}
+
+#zotero-webai-splitter-pane:hover::after {
+  background: rgba(127, 127, 127, 0.85);
+  height: 48px;
 }
 
 #zotero-webai-splitter-pane[hidden] {
