@@ -62,6 +62,7 @@ import type {
   ResearchSnapshot,
   ScoringRun,
   StageRun,
+  VenueSweepRecord,
   WatchProfile,
 } from "./types";
 import { FLOW_IDS, SCORING_FLOWS } from "./types";
@@ -322,6 +323,12 @@ let watch: WatchProfile | null = null;
 let digest: DigestEntry[] = [];
 /** Every paper this project has scored, once each: the All papers view. */
 let corpus: CorpusEntry[] = [];
+/**
+ * What every project knows about the venues it has swept, for the "33 of 6644"
+ * on a venue folder. Read for every project, like the corpus itself, because
+ * All papers is the one view that is not about the chosen project.
+ */
+let venueSweeps: VenueSweepRecord[] = [];
 /** The newest recorded run of each scoring flow, the empty ones included. */
 let runs: ScoringRun[] = [];
 let filing: { busy: boolean; paperId: string | null; report: FilingReport | null } = {
@@ -425,16 +432,19 @@ export async function loadResearchState(): Promise<void> {
       // alternative -- reading them when a folder is opened -- would mean the
       // counts on a closed folder were guesses.
       corpus = built.corpus;
+      venueSweeps = await opened.getVenueSweeps(projectId);
       for (const project of projects) {
         if (project.id === projectId) {
           continue;
         }
         corpus = corpus.concat((await buildDigest(opened, project.id)).corpus);
+        venueSweeps = venueSweeps.concat(await opened.getVenueSweeps(project.id));
       }
     } else {
       watch = null;
       digest = [];
       corpus = [];
+      venueSweeps = [];
       runs = [];
     }
     problem = null;
@@ -1665,6 +1675,7 @@ export function getResearchSnapshot(): ResearchSnapshot {
     digest,
     runs,
     corpus,
+    venueSweeps,
     filing,
     queued,
     cli: cliSnapshot(),
@@ -1764,11 +1775,15 @@ function lazyStore(): ResearchStateStore {
 async function fetchText(
   url: string,
   headers: Record<string, string> = {},
+  options: { timeoutMs?: number } = {},
 ): Promise<{ status: number; text: string; retryAfter?: string }> {
   try {
     const response = await Zotero.HTTP.request("GET", url, {
       headers,
-      timeout: 30000,
+      // Thirty seconds is right for an API answer and wrong for a venue's whole
+      // program: NeurIPS 2026 is one 22.7 MB file that took 36 seconds to
+      // arrive on 2026-12-07, so venue_program asks for longer.
+      timeout: options.timeoutMs && options.timeoutMs > 0 ? options.timeoutMs : 30000,
       successCodes: false,
       responseType: "text",
     });

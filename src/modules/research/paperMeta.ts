@@ -58,8 +58,33 @@ export function labelRepeatsVenue(label: string, venue: string): boolean {
 }
 
 /**
+ * What the label says that the venue line does not: "oral@ICML 2026" next to
+ * venue "ICML 2026" is "oral".
+ *
+ * A venue sweep labels every row `<decision>@<venue>`, so the old rule -- drop
+ * the label whole when it repeats the venue -- dropped the decision with it,
+ * and a run that swept 33 ICML papers showed "ICML 2026" and not one oral.
+ * Keeping the half that carries news is the whole point of the label.
+ */
+export function labelDecision(label: string, venue: string): string {
+  const text = label.trim();
+  if (!text || !venue.trim()) {
+    return text;
+  }
+  const at = text.lastIndexOf("@");
+  if (at > 0) {
+    const decision = text.slice(0, at).trim();
+    if (decision && labelRepeatsVenue(text.slice(at + 1), venue)) {
+      return decision;
+    }
+  }
+  return labelRepeatsVenue(text, venue) ? "" : text;
+}
+
+/**
  * Authors, date, venue, label -- whichever of them there are.
  *
+ * The label is the candidate's, or the paper's when the candidate has none.
  * The venue used to be shown only when there was no label (`label || venue`),
  * and nearly every paper a scout finds is labelled "preprint", so the digest
  * almost never said where anything appeared. Both are shown now, because they
@@ -69,13 +94,16 @@ export function labelRepeatsVenue(label: string, venue: string): boolean {
 export function paperMeta(paper: PaperRecord, candidate: CandidateRecord): string {
   const authors =
     paper.authors.slice(0, 3).join(", ") + (paper.authors.length > 3 ? " et al." : "");
-  const label = candidate.label.trim();
+  // The row's label when this run gave one, the paper's own otherwise: a venue
+  // sweep writes both, and a later run that rescores the paper without one must
+  // not take "oral@ICML 2026" off the line.
+  const label = candidate.label.trim() || paper.label.trim();
   const venue = paper.venue.trim();
   return [
     authors,
     readableDate(paper.published, paper.year),
     venue,
-    labelRepeatsVenue(label, venue) ? "" : label,
+    labelDecision(label, venue),
   ]
     .filter(Boolean)
     .join(" · ");

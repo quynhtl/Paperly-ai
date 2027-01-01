@@ -2269,6 +2269,40 @@
   font: inherit;
 }
 
+/* The conference chips. A grid rather than stacked rows so every group label
+   shares one column and the chips start on the same line, which is what makes
+   five rows read as one control instead of five. The rows are `display:
+   contents` for that: they group in the markup and lay out in the grid. */
+.paperly-research .pr-venues {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+.paperly-research .pr-venue-row {
+  display: contents;
+}
+.paperly-research .pr-venue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.paperly-research .pr-venues .pr-chip {
+  background: transparent;
+  color: inherit;
+}
+.paperly-research .pr-venues button.pr-chip:hover:not(:disabled) {
+  background: var(--pr-hover);
+}
+/* Nothing happens when it is clicked, so it must not look like the others:
+   dashed, muted, and no hover. The reason is in its title. */
+.paperly-research .pr-chip--blocked {
+  border-style: dashed;
+  color: var(--pr-muted);
+  cursor: help;
+}
+
 .paperly-research .pr-stage-list {
   display: flex;
   flex-direction: column;
@@ -2832,30 +2866,40 @@
   padding: 8px 10px 10px 22px;
 }
 
-.paperly-research .pr-folder--day > .pr-folder-head {
+.paperly-research .pr-folder--day > .pr-folder-head,
+.paperly-research .pr-folder--venue > .pr-folder-head {
   font-size: 12px;
   font-weight: 600;
 }
-.paperly-research .pr-folder--day > .pr-folder-body > .pr-folder-inner {
+.paperly-research .pr-folder--day > .pr-folder-body > .pr-folder-inner,
+.paperly-research .pr-folder--venue > .pr-folder-body > .pr-folder-inner {
   padding: 6px 0 8px 18px;
 }
-/* The rail: it runs down the open day's contents, so a card belongs to the
-   day above it even when the heading has scrolled away. */
-.paperly-research .pr-folder--day > .pr-folder-body {
+/* The rail: it runs down the open folder's contents, so a card belongs to the
+   day or venue above it even when the heading has scrolled away. */
+.paperly-research .pr-folder--day > .pr-folder-body,
+.paperly-research .pr-folder--venue > .pr-folder-body {
   border-left: 1px solid var(--pr-border);
   margin-left: 14px;
 }
 
-/* The project's name stays put while its own days scroll past, which is the
+/* The project's name stays put while its own folders scroll past, which is the
    whole reason the tree is easier to follow than the list was. */
 .paperly-research .pr-folder--project > .pr-folder-head {
   position: sticky;
   top: 0;
   z-index: 2;
 }
-.paperly-research .pr-folder--day > .pr-folder-head {
+.paperly-research .pr-folder--day > .pr-folder-head,
+.paperly-research .pr-folder--venue > .pr-folder-head {
   position: sticky;
   top: 34px;
   z-index: 1;
   background: var(--pr-bg);
+}
+
+/* A venue folder gathers several sweeps of one conference, so its name is the
+   conference's own and carries the weight of a proper noun rather than a date. */
+.paperly-research .pr-folder--venue > .pr-folder-head .pr-folder-name {
+  letter-spacing: 0.01em;
 }

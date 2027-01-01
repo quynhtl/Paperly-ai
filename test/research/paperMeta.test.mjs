@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  labelDecision,
   labelRepeatsVenue,
   paperMeta,
   readableDate,
@@ -15,6 +16,7 @@ const paper = (patch = {}) => ({
   title: "A paper",
   authors: ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Edsger Dijkstra"],
   venue: "arXiv",
+  label: "",
   year: 2026,
   published: "2026-11-29",
   addedToLibrary: 0,
@@ -67,6 +69,31 @@ test("a label that already names the venue is not printed twice", () => {
   assert.equal(line.match(/ICLR 2027/g).length, 1, line);
 });
 
+test("the decision survives when the label repeats the venue", () => {
+  // The first in-app sweep wrote "spotlight@ICML 2026" on 33 rows and the
+  // window showed "... · ICML 2026" on every one of them: the whole label was
+  // dropped for repeating the venue, decision included. Only the repeated half
+  // goes.
+  assert.equal(labelDecision("oral@ICML 2026", "ICML 2026"), "oral");
+  assert.equal(labelDecision("accepted@ICLR 2027", "ICLR 2027"), "accepted");
+  assert.equal(labelDecision("long@ACL 2026", "ACL 2026"), "long");
+  // Nothing but the venue is still nothing to say.
+  assert.equal(labelDecision("ICML 2026", "ICML 2026"), "");
+  assert.equal(labelDecision("@ICML 2026", "ICML 2026"), "");
+  // A label about something else is printed as it is.
+  assert.equal(labelDecision("preprint", "arXiv"), "preprint");
+  assert.equal(labelDecision("oral@ICML 2026", ""), "oral@ICML 2026");
+  assert.equal(labelDecision("oral@ICML 2026", "NeurIPS 2026"), "oral@ICML 2026");
+
+  assert.equal(
+    paperMeta(
+      paper({ authors: ["Ada Lovelace"], published: "", year: 2026, venue: "ICML 2026" }),
+      candidate({ label: "spotlight@ICML 2026" }),
+    ),
+    "Ada Lovelace · 2026 · ICML 2026 · spotlight",
+  );
+});
+
 test("a paper with nothing but a title still produces a usable line", () => {
   const line = paperMeta(
     paper({ authors: [], venue: "", year: null, published: "" }),
@@ -77,6 +104,24 @@ test("a paper with nothing but a title still produces a usable line", () => {
   assert.equal(
     paperMeta(paper({ authors: [], venue: "", year: null, published: "" }), candidate({ label: "preprint" })),
     "preprint",
+  );
+});
+
+test("a paper keeps its own label when the run that rescored it had none", () => {
+  // A sweep writes the label on both the row and the paper. A later digest
+  // scores the same paper without one, and the venue's decision has to survive
+  // that: it is a fact about the paper, not about either run.
+  const line = paperMeta(
+    paper({ venue: "ICML 2026", label: "oral@ICML 2026" }),
+    candidate({ label: "" }),
+  );
+  assert.match(line, /ICML 2026 · oral$/);
+  assert.equal(line.match(/ICML 2026/g).length, 1, line);
+
+  // The run's own label still wins while it has one.
+  assert.match(
+    paperMeta(paper({ venue: "arXiv", label: "oral@ICML 2026" }), candidate({ label: "preprint" })),
+    /preprint$/,
   );
 });
 

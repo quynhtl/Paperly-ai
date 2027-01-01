@@ -1,0 +1,42 @@
+{
+ "count": 5163,
+ "next": "http://cvpr.thecvf.com/api/miniconf/events?offset=200",
+ "previous": null,
+ "results": [
+  {
+   "id": 66328,
+   "name": "Omni-Perception Policy Optimization for Agent Memory",
+   "eventtype": "Oral",
+   "decision": "Accept (spotlight)",
+   "keywords": [
+    "agents",
+    "memory"
+   ],
+   "virtualsite_url": "/virtual/2026/oral/66328",
+   "authors": [
+    {
+     "fullname": "Zhiyuan Han",
+     "institution": "USTC"
+    },
+    {
+     "fullname": "Beier Zhu"
+    }
+   ]
+  },
+  {
+   "id": 66333,
+   "name": "AgentConductor: Topology Evolution for Tool Use",
+   "eventtype": "Poster",
+   "decision": "Accept (spotlight)",
+   "keywords": [
+    "tool use"
+   ],
+   "virtualsite_url": "/virtual/2026/poster/66333",
+   "authors": [
+    {
+     "fullname": "Mei Lin"
+    }
+   ]
+  }
+ ]
+}

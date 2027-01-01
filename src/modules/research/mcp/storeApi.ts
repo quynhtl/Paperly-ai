@@ -28,6 +28,7 @@ import type {
   ProjectRecord,
   ProjectScope,
   ScoringRun,
+  VenueSweepRecord,
   WatchProfile,
 } from "../types";
 
@@ -47,6 +48,8 @@ export interface PaperInput {
   title: string;
   authors?: string[];
   venue?: string;
+  /** "oral@ICML 2026": what the venue called it. Empty off a venue sweep. */
+  label?: string;
   year?: number | null;
   /** "2026-11-29", "2026-11" or "2026". Left out, an existing date is kept. */
   published?: string;
@@ -60,6 +63,7 @@ export interface PaperFix {
   title?: string;
   authors?: string[];
   venue?: string;
+  label?: string;
   year?: number | null;
   published?: string;
   url?: string;
@@ -185,6 +189,24 @@ export interface ResearchStateStore {
     flow: string,
   ): Promise<CandidateRecord[]>;
   getCandidates(projectId: string, since?: number): Promise<CandidateRecord[]>;
+  /**
+   * What a sweep learned about a venue: its own totals, and the `match` words
+   * that sweep spent. Counts overwrite, words accumulate, so the next sweep
+   * can pick ground nobody has covered.
+   */
+  recordVenueSweep(
+    projectId: string,
+    venue: string,
+    input: {
+      accepted?: number;
+      oral?: number;
+      spotlight?: number;
+      poster?: number;
+      words?: string[];
+      at?: number;
+    },
+  ): Promise<VenueSweepRecord | null>;
+  getVenueSweeps(projectId: string): Promise<VenueSweepRecord[]>;
   /**
    * Takes a paper's row out of the newest scoring run, and answers whether
    * there was one. The noise gate reads the rows back and throws some away; it

@@ -3,8 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   KEPT_TAG,
+  collectionTreeIds,
   creatorFor,
   fieldsFor,
+  heldByProject,
   itemTypeFor,
   lookupIdentifier,
   noteDate,
@@ -294,4 +296,56 @@ test("only kept papers that are not in the library already", () => {
     { paper: paper({ id: "d", addedToLibrary: 1 }), kept: true },
   ];
   assert.deepEqual(papersToFile(entries).map((entry) => entry.paper.id), ["a"]);
+});
+
+/* --------------------------------------------- how far a project reaches */
+
+/**
+ * A collection tree as Zotero would answer it: `Research Studio` (1) holding
+ * `Agent gaps` (2), which holds `ICML 2026` (3) and `NeurIPS 2026` (4).
+ */
+const children = { 1: [2], 2: [3, 4], 3: [], 4: [] };
+const childrenOf = (id) => children[id] ?? [];
+
+test("a project reaches its own collection and the venue folders under it", () => {
+  assert.deepEqual([...collectionTreeIds(2, childrenOf)].sort(), [2, 3, 4]);
+});
+
+test("a project with no venue folder yet reaches only itself", () => {
+  assert.deepEqual([...collectionTreeIds(3, childrenOf)], [3]);
+});
+
+test("a swept paper in a venue folder is still held by the project", () => {
+  // The regression this guards: filing into `<project> / ICML 2026` while the
+  // rule read only the project's own id made every swept paper look as if the
+  // user had dragged it out of the project. 16 rows lost their marker at once.
+  const tree = collectionTreeIds(2, childrenOf);
+  assert.equal(heldByProject([3], tree), true);
+  assert.equal(heldByProject([4], tree), true);
+  assert.equal(heldByProject([2], tree), true);
+});
+
+test("a paper dragged out of the project's tree is not held any more", () => {
+  // The rule that has to survive: leaving the tree is still how the user says
+  // "this is not part of this project".
+  const tree = collectionTreeIds(2, childrenOf);
+  assert.equal(heldByProject([1], tree), false, "the parent shelf is not the project");
+  assert.equal(heldByProject([9], tree), false);
+  assert.equal(heldByProject([], tree), false);
+});
+
+test("an item filed in several collections needs only one of them to count", () => {
+  const tree = collectionTreeIds(2, childrenOf);
+  assert.equal(heldByProject([9, 7, 3], tree), true);
+});
+
+test("a tree that points at itself still ends", () => {
+  // Zotero does not make cycles, but this walk is fed by a lookup, and a walk
+  // that cannot end is a frozen window.
+  const loop = (id) => (id === 2 ? [3] : id === 3 ? [2, 5] : []);
+  assert.deepEqual([...collectionTreeIds(2, loop)].sort(), [2, 3, 5]);
+});
+
+test("a lookup that answers nothing at all is not a crash", () => {
+  assert.deepEqual([...collectionTreeIds(2, () => undefined)], [2]);
 });

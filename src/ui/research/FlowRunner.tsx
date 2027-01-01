@@ -11,6 +11,7 @@ import type { Coverage } from "../../modules/research/coverage";
 import type { FlowId, FlowRun, StageRun } from "../../modules/research/types";
 import { ApprovalGate } from "./ApprovalGate";
 import { researchStrings } from "./researchStrings";
+import { VenuePicker } from "./VenuePicker";
 import { whenLabel } from "./when";
 
 export interface FlowRunnerProps {
@@ -30,7 +31,9 @@ export interface FlowRunnerProps {
 
 /** Flows that take something after the command. */
 const FLOW_ARGUMENT: Partial<Record<FlowId, string>> = {
-  "conference-sweep": "ICLR 2027",
+  // The chips above the box write this one; the placeholder says what shape
+  // a typed answer takes, since the year is still the user's to give.
+  "conference-sweep": "a conference and its year, like ICLR 2027",
   read: "item keys or titles, or leave empty for the newest digest",
   "related-work": "the section to write",
   experiment: "the idea's id",
@@ -199,6 +202,10 @@ export function FlowRunner({
           isZh={isZh}
           onArgument={onArgument}
         />
+      ) : null}
+
+      {flow === "conference-sweep" ? (
+        <VenuePicker disabled={running} isZh={isZh} onChange={onArgument} value={argument} />
       ) : null}
 
       {placeholder ? (

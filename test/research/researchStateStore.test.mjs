@@ -42,6 +42,7 @@ const TABLES = [
   "watch_profile",
   "candidates",
   "scoring_runs",
+  "venue_sweeps",
   "feedback",
   "forum_posts",
   "elo",
@@ -225,6 +226,18 @@ test("every migration is one SQLite can be asked to run twice", () => {
     // A DROP or a RENAME here would be swallowed as something else and lost.
     assert.match(statement, /^ALTER TABLE \w+ ADD COLUMN /, statement);
   }
+});
+
+test("a paper's venue label is declared in both places, or a sweep's decision is lost on reopen", () => {
+  // The label is what a venue sweep found out: "oral@ICML 2026". A new database
+  // gets the column from the schema, an existing one from the migration, and a
+  // database that has only one of the two loses every decision on the next open.
+  const papers = RESEARCH_SCHEMA.find((statement) => /CREATE TABLE IF NOT EXISTS papers/.test(statement));
+  assert.match(papers, /label TEXT NOT NULL DEFAULT ''/);
+  assert.ok(
+    RESEARCH_MIGRATIONS.some((statement) => /ALTER TABLE papers ADD COLUMN label/.test(statement)),
+    "an existing database needs the column too",
+  );
 });
 
 test("the item key is declared in both places, or a paper added on one machine is unreadable on the other", () => {

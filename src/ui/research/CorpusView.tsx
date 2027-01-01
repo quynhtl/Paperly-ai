@@ -14,21 +14,29 @@
 // list was right while it was one project's corpus; at a hundred and twenty-
 // five rows across four projects, "what came in on the sixth" and "what is in
 // the other project" are both questions a flat list answers by scrolling. So:
-// a folder per project, a folder per day inside it, everything shut until
-// asked for. The grouping and the order are in `corpusTree.ts`.
+// a folder per project, and inside it a folder per venue swept and a folder
+// per day for everything else, all shut until asked for. The grouping and the
+// order are in `corpusTree.ts`.
 
 import React from "react";
 import { AgentMarkdown } from "../agent/AgentMarkdown";
 import { matchesQuery } from "../../modules/research/corpusSearch";
 import {
-  type DayGroup,
+  type FolderGroup,
   type ProjectGroup,
   folderId,
+  folderKey,
   groupCorpus,
   treeTotals,
 } from "../../modules/research/corpusTree";
 import { LIBRARY_PARENT, papersToFile } from "../../modules/research/libraryPlan";
-import type { CorpusEntry, FilingReport, ProjectRecord } from "../../modules/research/types";
+import { sweptFraction } from "../../modules/research/venueSweep";
+import type {
+  CorpusEntry,
+  FilingReport,
+  ProjectRecord,
+  VenueSweepRecord,
+} from "../../modules/research/types";
 import { FilingBanner, PaperCard } from "./DigestView";
 import { Folder } from "./Folder";
 import { researchStrings } from "./researchStrings";
@@ -39,6 +47,8 @@ export interface CorpusViewProps {
   flowNames: Record<string, string>;
   /** Every project, for the folder names and for the collection each files into. */
   projects: ProjectRecord[];
+  /** What each project knows about the venues it swept, for a venue folder's line. */
+  venueSweeps: VenueSweepRecord[];
   filing: { busy: boolean; paperId: string | null; report: FilingReport | null };
   isZh: boolean;
   onFeedback: (paperId: string, kept: boolean) => void;
@@ -121,9 +131,10 @@ function FilingCard({
   );
 }
 
-/** One day's papers, as the cards the digest draws. */
-function DayFolder({
-  day,
+/** One folder's papers -- a venue's or a day's -- as the cards the digest draws. */
+function InnerFolder({
+  folder,
+  sweep,
   projectId,
   open,
   onToggle,
@@ -137,7 +148,9 @@ function DayFolder({
   onDismissFiling,
   onOpen,
 }: {
-  day: DayGroup;
+  folder: FolderGroup;
+  /** This venue's record, when the folder is a venue and the venue has one. */
+  sweep: VenueSweepRecord | null;
   projectId: string;
   open: boolean;
   onToggle: () => void;
@@ -152,16 +165,40 @@ function DayFolder({
   onOpen: CorpusViewProps["onOpen"];
 }) {
   const strings = researchStrings(isZh);
+  // A venue keeps its own name; a day is written out, and a day with no date
+  // says so rather than being drawn as the epoch.
+  const name =
+    folder.kind === "venue"
+      ? folder.key
+      : folder.key
+        ? dayLabel(folder.at)
+        : strings.corpus.undated;
+  // A venue folder says how big the slice is. Without it, 33 rows under
+  // "ICML 2026" read as the whole of ICML, which is the misreading this
+  // feature exists to prevent.
+  const coverage =
+    sweep && sweptFraction(folder.entries.length, sweep.accepted) !== null
+      ? strings.corpus.venueCoverage(sweep.accepted, sweep.sweeps)
+      : null;
   return (
     <Folder
-      meta={strings.corpus.folderCount(day.entries.length, day.kept)}
-      name={day.key ? dayLabel(day.at) : strings.corpus.undated}
+      meta={
+        <>
+          {strings.corpus.folderCount(folder.entries.length, folder.kept)}
+          {coverage ? (
+            <span className="pr-folder-when" title={strings.corpus.venueWords(sweep?.words ?? [])}>
+              {coverage}
+            </span>
+          ) : null}
+        </>
+      }
+      name={name}
       onToggle={onToggle}
       open={open}
-      tone="day"
+      tone={folder.kind}
     >
       <ol className="pr-digest-list">
-        {day.entries.map((entry) => (
+        {folder.entries.map((entry) => (
           <PaperCard
             entry={entry}
             filing={{
@@ -195,13 +232,14 @@ function DayFolder({
   );
 }
 
-/** One project: its filing button, and its days. */
+/** One project: its filing button, and its venue and day folders. */
 function ProjectFolder({
   group,
+  sweeps,
   open,
-  isDayOpen,
+  isFolderOpen,
   onToggle,
-  onToggleDay,
+  onToggleFolder,
   flowNames,
   filing,
   isZh,
@@ -212,10 +250,12 @@ function ProjectFolder({
   onOpen,
 }: {
   group: ProjectGroup;
+  /** This project's venue records, by venue name. */
+  sweeps: Map<string, VenueSweepRecord>;
   open: boolean;
-  isDayOpen: (id: string) => boolean;
+  isFolderOpen: (id: string) => boolean;
   onToggle: () => void;
-  onToggleDay: (id: string) => void;
+  onToggleFolder: (id: string) => void;
   flowNames: Record<string, string>;
   filing: CorpusViewProps["filing"];
   isZh: boolean;
@@ -227,7 +267,7 @@ function ProjectFolder({
 }) {
   const strings = researchStrings(isZh);
   const [asking, setAsking] = React.useState(false);
-  const waiting = papersToFile(group.days.flatMap((day) => day.entries));
+  const waiting = papersToFile(group.folders.flatMap((folder) => folder.entries));
   const path = `${LIBRARY_PARENT} / ${group.name}`;
   // The card closes itself once the filing it asked about has an answer.
   React.useEffect(() => {
@@ -274,22 +314,25 @@ function ProjectFolder({
         />
       ) : null}
       <ol className="pr-folder-list">
-        {group.days.map((day) => (
-          <DayFolder
-            day={day}
+        {group.folders.map((folder) => (
+          <InnerFolder
             filing={filing}
             flowNames={flowNames}
+            folder={folder}
             isZh={isZh}
-            key={day.key || "undated"}
+            key={folderKey(folder) || "undated"}
             onDismissFiling={onDismissFiling}
             onFeedback={onFeedback}
             onFile={onFile}
             onOpen={onOpen}
-            onToggle={() => onToggleDay(folderId(group.projectId, day.key))}
+            onToggle={() => onToggleFolder(folderId(group.projectId, folderKey(folder)))}
             onUndo={onUndo}
-            open={isDayOpen(folderId(group.projectId, day.key))}
-            path={path}
+            open={isFolderOpen(folderId(group.projectId, folderKey(folder)))}
+            // A venue's rows file into the venue's own collection, so the
+            // card above a row has to name that one, not the project's.
+            path={folder.kind === "venue" ? `${path} / ${folder.key}` : path}
             projectId={group.projectId}
+            sweep={folder.kind === "venue" ? (sweeps.get(folder.key) ?? null) : null}
           />
         ))}
       </ol>
@@ -301,6 +344,7 @@ export function CorpusView({
   entries,
   flowNames,
   projects,
+  venueSweeps,
   filing,
   isZh,
   onFeedback,
@@ -333,6 +377,17 @@ export function CorpusView({
       matches(entry, filter) && matchesQuery(entry, query, flowNames[entry.candidate.flow] || ""),
   );
   const names = new Map(projects.map((project) => [project.id, project.name]));
+  // Keyed by project and venue, because two projects may each have swept ICML
+  // 2026 and each has its own slice of it.
+  const sweepsByProject = new Map<string, Map<string, VenueSweepRecord>>();
+  for (const sweep of venueSweeps) {
+    let held = sweepsByProject.get(sweep.projectId);
+    if (!held) {
+      held = new Map();
+      sweepsByProject.set(sweep.projectId, held);
+    }
+    held.set(sweep.venue, sweep);
+  }
   const tree = groupCorpus(shown, names);
   const totals = treeTotals(tree);
   const all = treeTotals(groupCorpus(entries, names));
@@ -406,7 +461,7 @@ export function CorpusView({
               filing={filing}
               flowNames={flowNames}
               group={group}
-              isDayOpen={isOpen}
+              isFolderOpen={isOpen}
               isZh={isZh}
               key={group.projectId}
               onDismissFiling={onDismissFiling}
@@ -414,9 +469,10 @@ export function CorpusView({
               onFile={onFile}
               onOpen={onOpen}
               onToggle={() => toggle(folderId(group.projectId))}
-              onToggleDay={toggle}
+              onToggleFolder={toggle}
               onUndo={onUndo}
               open={isOpen(folderId(group.projectId))}
+              sweeps={sweepsByProject.get(group.projectId) ?? new Map()}
             />
           ))}
         </ol>

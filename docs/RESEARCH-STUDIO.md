@@ -1774,6 +1774,304 @@ their own projects, and all three were wrong before:
   library links are reconciled per project -- otherwise a marker in a closed
   folder would be whatever it was when the paper was filed.
 
+### The sweep that could not be run at all, and where the papers came from instead
+
+The OpenReview wall (above) was not a passing outage. On 2026-12-07, after a
+fifth failed `/conference-sweep`, the same answer came back for `ICML 2026`, and
+the challenge behind it turned out to be a **Cloudflare Turnstile** widget:
+
+```
+content-security-policy: … frame-src https://challenges.cloudflare.com …
+<title>Verifying your browser | OpenReview</title>
+```
+
+That is a control whose purpose is to require a person. Paperly does not try to
+satisfy it from a script, and it does not reuse a token the user earned in their
+browser either: both are ways around a measure the site put there on purpose,
+and both break again the moment it is tightened. The sweep needed a different
+source, not a cleverer request.
+
+**What the conferences publish themselves.** Measured the same day:
+
+| Source | Answer |
+| --- | --- |
+| `icml.cc/static/virtual/data/icml-2026-orals-posters.json` | 200, 16.4 MB, 6797 events |
+| `iclr.cc/…/iclr-2026-orals-posters.json` | 200, 5691 events |
+| `neurips.cc/…/neurips-2026-orals-posters.json` | 200, 22.7 MB, **36 s**, 9275 events |
+| `eccv.ecva.net`, `iccv.thecvf.com`, `virtual.aistats.org` | 200, complete |
+| `cvpr.thecvf.com/…/cvpr-2026-orals-posters.json` | 200, **200 of 5163** |
+| `raw.githubusercontent.com/acl-org/acl-anthology/.../2026.acl.xml` | 200, 7.4 MB, 2650 papers, 2648 abstracts |
+| `dblp.org/search/publ/api` | 202, an Anubis bot check |
+| `api.semanticscholar.org/.../search/bulk?venue=ICML` | 429 without a key |
+| `ojs.aaai.org/.../api/v1/issues` | 403 |
+| KDD, COLM | 404 everywhere tried; COLM runs on OpenReview |
+
+These dumps carry the one thing arXiv and Semantic Scholar cannot: the venue's
+own decision. `venue_program` reads them, and `openreview_venue` stays declared,
+answering 403, for the day the challenge lifts.
+
+**The paginated API behind the dump is not open.** The dump's own `next` field
+points at `/api/miniconf/events?limit=200&offset=200`, which answers
+`{"detail":"Authentication credentials were not provided."}`. So the whole file
+is the only way in, and three consequences follow:
+
+- **`fetchText` learned a timeout.** NeurIPS 2026 takes 36 seconds; the old
+  fixed 30 would have cut the biggest venue off mid-file, and a half-file reads
+  as "not JSON". `venue_program` asks for 180 s, everything else still gets 30.
+- **The parsed program is cached for six hours.** A sweep asks a venue several
+  questions -- the count, then one filter per theme -- and refetching 16 MB per
+  question would spend a minute of the flow on bytes it already had.
+- **A venue that publishes only part of its list is refused.** CVPR gives 200 of
+  5163. Scoring those 200 would be a sweep of CVPR in the report and a sweep of
+  nothing in fact, so the tool names the numbers and stops. `papers.html` has
+  5023 CVPR titles and no decisions, which is why it is not the fallback: the
+  sweep's `quality` is the decision.
+
+**What the three sources disagree about.** No two venues word a decision the
+same way, and the event type and the decision text contradict each other often:
+
+| Venue | `eventtype` | `decision` |
+| --- | --- | --- |
+| ICML 2026 | `Oral` on 169 | `Accept (spotlight)` on 742, including those orals |
+| ICLR 2026 | `Oral` on 223 | `Accept (Oral)`, `Accept (Poster)` |
+| NeurIPS 2026 | `Oral` on 133 | `Accept (oral)`, lowercase |
+| ECCV 2026 | a third type, `Spotlight` | `Accept Poster` underneath it |
+| ACL 2026 | — | none at all; the volume is all there is |
+
+`miniconfDecision` takes the event type first -- a scheduled talk is the
+stronger claim -- and reads the decision text only when the type says nothing
+but "poster". ACL's labels name the volume (`long@ACL 2026`), and the scout is
+told in as many words not to score a volume as if it were a talk.
+
+**The live run found two things no fixture would have.** Against the real files:
+
+- **NeurIPS schedules 139 papers twice**, once as a `Poster` and once as an
+  `Oral`, with different ids. The first run showed the same paper at rows 1 and
+  2. The parser now folds a title into one row, keeping the stronger event: the
+  venue has 9105 papers, not the 9275 events it schedules.
+- **An Anthology paper may carry a `<doi>` and no `<url>`**, and the id built
+  from a missing url came out as `2026.acl 2026-long.27` -- with a space in it.
+  The id is now built from the collection, the volume and the paper number,
+  which every paper has.
+
+**The label is the paper's, not the run's.** `papers` gained a `label` column
+(`oral@ICML 2026`), written by the same `write_candidates` call that writes the
+row, carried over by `upsertPaper` when a later run rescores the paper without
+one, and shown by `paperMeta` when the row has none. Before this, a decision
+lived only on the candidate row of the run that found it, so a paper the user
+kept became a title with no sign that a venue had given it a talk. **Nothing of
+this is written into the user's Zotero item** -- no tag, no Extra line. The
+label stays in the research state, where the window draws it (the user's call,
+2026-12-07).
+
+### What the first sweep inside the app found
+
+The tool was built and tested out of the app; then `/conference-sweep ICML 2026`
+was run in the real window, on the dev profile, driven by the throwaway
+bootstrap plugin so no keystroke went near it. It worked -- 6644 accepted
+papers counted, 33 scored and written, 345,933 tokens -- and it exposed three
+things the fixtures and the out-of-app harness could not.
+
+- **The window showed no decisions at all.** Every one of the 33 rows read
+  "… · 2026 · ICML 2026", and the DB underneath held `spotlight@ICML 2026` on
+  three of them. `paperMeta` drops a label that repeats the venue, a rule
+  written for "ICLR 2027 · accepted@ICLR 2027" -- and a sweep's label always
+  repeats the venue, so the rule ate the decision with it. `labelDecision`
+  now drops only the repeated half: the line ends "ICML 2026 · oral". The old
+  test asserted the venue appeared once and never that the decision appeared,
+  which is how a feature whose whole point is the label shipped without it.
+- **The scout asked for 100 rows and got seven.** An answer is capped at 4000
+  characters; an abstract and a keyword list cost more than the rest of a row
+  together. So a search matching 1241 papers showed seven of them, the scout
+  read the cut as a refusal, and it called the tool eight times with different
+  words to see around it -- which is most of what that run's tokens bought. The
+  handler now spends the budget in the widest way that fits: abstract and
+  keywords on every row, or a shorter abstract on every row sized to what is
+  left after the titles, or titles alone. Measured against the live program:
+  8 matches get their abstracts, 10 get about 110 characters each, 1241 get 13
+  titles and a note saying how many did not fit.
+- **The answer's own counts were wrong.** It said "40 shown" above 13 rows,
+  because the handler counted what it handed over and `listResult` cut the rest
+  silently. Both now count the same way, and the handler prints only the rows
+  it has room for.
+
+The advice under a cut is part of the fix. "Ask again with a smaller limit" is
+right for an arXiv query and wrong for a venue -- a smaller limit shows less of
+the venue, not more -- so the venue path says to narrow `match` or to ask for
+`only: "oral+spotlight"`, and `commands/conference-sweep.md` and
+`agents/scout.md` say the same thing before the scout starts.
+
+## Naming the conference: the chips, and UAI
+
+The sweep's only input was a text box with the placeholder "ICLR 2027", and a
+name it did not know was found out late and expensively: the flow started, the
+coordinator spent a turn, and the answer came back as a sentence about
+sweepable venues. The user's words for it were that a misspelling "rất bất
+tiện" -- and the fix they asked for was to be shown the list and only have to
+add the year.
+
+**The chips come from the registry, not from a second list.** `venueChoices()`
+is built out of the same `MINICONF`, `ANTHOLOGY`, `PMLR` and `NO_SOURCE` maps
+that `resolveVenue` reads, so a venue added to one of them appears in the
+window with no UI change, and a chip can never offer a name the sweep would
+then refuse. A test asserts exactly that: every chip that is not blocked
+resolves, and its label comes back as the chip's own name plus the year.
+
+**The year stays the user's.** `venuePick.ts` holds the whole rule, because the
+two halves of "ICML 2026" live in one box and either click could destroy the
+other's half: clicking a conference keeps the year already typed, clicking a
+year keeps the conference, and with no year yet the text ends in a space so the
+caret lands where the year goes. The years offered are this one and the two
+before it -- this one included even in January, when no program for it can
+exist yet, because the sweep answers that question in a sentence and a picker
+that hid the current year would be wrong for the other eleven months.
+
+**The venues that cannot be swept are shown, greyed.** Listing only what works
+would leave the biggest vision conference off the list with no explanation, and
+"where is CVPR" is a question the window should answer without a flow being
+started. Each blocked chip carries the measurement that rules it out, in the
+tool's own words.
+
+### UAI, and what a third source is allowed to be
+
+The reason UAI had been refused -- "PMLR lists papers but no decisions" -- did
+not survive being read next to the ACL branch, which is accepted on exactly
+those terms. Measured 2027-01-01:
+
+| Source | Answer |
+| --- | --- |
+| `proceedings.mlr.press/` (the volume index) | 200, 44 KB |
+| `proceedings.mlr.press/v337/` (UAI 2026) | 200, 328 KB, **330 papers** with titles, authors and links |
+| `ojs.aaai.org/index.php/AAAI/issue/archive` | 200 -- and the body is an Anubis proof-of-work wall |
+| `openaccess.thecvf.com/CVPR2025` | 403 to an ordinary request, 200 only to a browser's user agent |
+| `kdd2026.kdd.org`, `kdd.org/kdd2026`, `dl.acm.org` | 404, 404, 403 |
+
+So one of the five opened and four did not. AAAI's wall and CVPR's user-agent
+gate are both measures put there to require a person, and dressing a script up
+as a browser is the same evasion the OpenReview decision already refused
+(ADR-0010). AAAI's entry in `NO_SOURCE` was rewritten to say what it does now
+rather than the 403 it gave in December -- a reason a month out of date sends
+the next reader down the wrong path.
+
+**PMLR is a third shape, thinner than the other two.** No decision: every label
+is `accepted@UAI 2026`, and the scout is told in the answer that it says
+nothing about quality. No abstract either -- PMLR keeps each one on its own
+page, 330 pages for one volume -- so `match` words are read against the title
+alone, and the answer says that too, because a word that only ever appears in
+an abstract will silently find nothing here.
+
+**It fetches twice, and that is the interesting part.** PMLR numbers volumes in
+publication order: UAI is v115, v124, v161, v180, v216, v244, v286, v337 for
+2019 through 2026. No arithmetic gets from a year to a number, so the index is
+fetched first and the year is looked up in it. The lookup insists on
+"Proceedings of <name> <year>" because the index also lists workshops held at a
+venue -- "TerraBytes at ICML 2025" -- and a loose match would hand a sweep a
+workshop's papers under the conference's name. Relaxing that pattern is what
+the test for it checks.
+
+**The cache key stopped being the url.** It was `source.programUrl`, which is
+the venue's own file for the other two kinds and the shared volume index for
+every PMLR venue and year -- so UAI 2025 would have been served UAI 2026's rows
+out of the cache. It is `source.label` now, which is what identifies a venue
+and an edition.
+
+**And one line of the headline changed.** A source with a single bucket made
+`countsLine` say "330 accepted papers: 330 accepted". It now drops the
+breakdown when the breakdown is the total.
+
+## A conference is not a day: venue folders
+
+A sweep sees a slice of a conference, and nothing in the window said so.
+
+`venue_program` filters on `match` words and has **no cursor**: no offset, no
+page token, nothing to ask for "the next twenty". The schema is `venue`,
+`match`, `only`, `limit` (100 at most, 25 by default) and `withAbstracts`, and
+one MCP answer holds about twenty rows. So ICML 2026's 6644 accepted papers can
+only be read a slice at a time, over several sweeps with different words, and
+the same words always bring back the same slice.
+
+Grouped by day, those sweeps scatter: the ICML run of the 7th sits in one
+folder, the run of the 19th in another, and nothing anywhere adds them up. The
+user asked the question that follows from that -- "does one sweep get
+everything, or do I sweep again?" -- and the honest answer was yes, sweep
+again, with no way to see what the last sweep had covered.
+
+**What a venue folder is.** Inside a project, a folder per venue swept, beside
+the folders per day for everything else, all ordered by whichever ran last
+(`corpusTree.ts`). A venue folder gathers every sweep of that conference. Its
+line says `33 papers · 2 kept` and then `of 6644 accepted · 2 sweeps`, and its
+tooltip lists the `match` words already spent.
+
+**Which rows go in one.** Only `source === "venue"` -- a row a conference's own
+program produced. An arXiv row carries a `venue` field too, often the
+conference it is *hoping* for, and filing those under `ICML 2026` would put
+papers in a conference's folder that the conference never accepted
+(`venueFolder.ts`, and the test that holds it there). The name comes from
+`papers.venue`, falling back to the venue half of the label ADR-0010 put on the
+paper: `oral@ICML 2026` -> `ICML 2026`.
+
+**In the user's library too.** A kept paper from a sweep files into
+`Research Studio / <project> / ICML 2026`; everything else still files at the
+top of the project. `collectionNamed` already took a parent, so the third level
+cost no new code -- but the membership rule did.
+
+### The rule that had to move first
+
+"Filed" has always meant "in the project's collection", and `inCollection`
+compared one collection id. File a swept paper one level deeper and every one
+of them reads as a paper the user dragged out: the *In My Library* marker
+cleared, `added_to_library` reset, the studio offering to add papers it had
+just added. That is not hypothetical -- it happened once here, on 16 rows at
+once.
+
+So the rule is now the project's **whole tree**: `collectionTreeIds` walks it
+through an injected lookup (testable, depth-bounded, cycle-safe) and
+`heldByProject` asks whether the item is anywhere in it. Leaving the tree
+entirely still means what it always meant. The walk was widened and tested
+before anything was filed deeper, in that order, deliberately.
+
+### What makes the second sweep worth running
+
+`venue_sweeps` (project, venue) holds the venue's own totals, how many sweeps
+have run, and every `match` word spent on it. Counts overwrite -- a venue's
+size is a fact about the conference, and the newest reading wins -- while words
+accumulate, because they are a record of ground already covered. A count of 0
+is read as "this sweep did not say" and leaves what is stored alone: losing
+6644 because one run could not read the first line would turn "33 of 6644" into
+"33", which reads as a tiny conference rather than as a missing number
+(`venueSweep.ts`).
+
+Two tools: `get_venue_sweeps`, which `/conference-sweep` reads in Stage 1 to
+pick words nobody has spent, and `record_venue_sweep`, which it calls in
+Stage 4. The command now also has to say in its report how much of the venue
+the sweep saw, and name words still worth trying.
+
+### The scout was scoring the same papers twice
+
+`get_candidates` was in the scout's tool list, and the store's own comment says
+it is "what a scout reads to find out which papers it has already judged" --
+but `agents/scout.md`'s Order of work never told it to call it. Only dropped
+papers were excluded, through `get_negative_ids`. So a second sweep re-scored
+rows the first had scored, spending `digestPapers` -- the very cap that makes
+the slice small -- on papers already in the corpus.
+
+It now reads `get_candidates` as step 4 and skips what is already scored, with
+one exception: a paper whose **label has changed**. A row known as `preprint`
+that `venue_program` now gives as `oral@ICML 2026` is the venue's verdict
+arriving, it changes `quality`, and it is the most valuable thing a sweep
+finds.
+
+### What is checked, and what is not
+
+The grouping was run over the dev profile's real rows: 236 candidate rows, 228
+papers, and the 33 `source=venue` rows from the 2026-12-07 ICML sweep gather
+into one `ICML 2026` folder, placed between the day folders for the 7th and the
+6th. Unit tests cover the folder decision, the grouping and its order, the
+subtree rule in both directions, the sweep merge, and both tools.
+
+Not checked: the window itself, and a kept paper actually landing in
+`Research Studio / <project> / ICML 2026`. Both need a run in the app.
+
 ## TODO
 
 Phases 0–7 are built. What is left:
@@ -1788,6 +2086,11 @@ Phases 0–7 are built. What is left:
   are implemented and unit-tested, and the scout reads them, but the loop has
   not been closed through the window: nobody has yet dropped a paper in the
   digest and seen the next day's scout skip it.
+- **Venue folders have not been seen in the window.** The grouping was checked
+  against the dev profile's real rows, and the filing path into
+  `Research Studio / <project> / <venue>` is unit-tested but has never been run
+  against Zotero. Opening All papers and approving one `add_to_library` card is
+  the check still owed.
 - **Windows.** `claude.cmd` cannot be started through `Subprocess` directly,
   the same limit Paperly Agent has. macOS and Linux first.
 - **Never released.** The feature is on `feat/research-studio`, not merged, not

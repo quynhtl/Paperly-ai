@@ -55,8 +55,8 @@ and report that, or ask the user to raise the budget with
 | Server | What it is for |
 | --- | --- |
 | `mcp__paperly__*` | The user's own library and the paper open in their reader: `search_library`, `get_current_paper`, `read_pages`, `get_annotations`, `get_selection`, `find_related`, `add_note` |
-| `mcp__research_state__*` | The project's memory: papers, keynotes, claims and their evidence, gaps, ideas, candidates, the council's forum, Elo ratings, decisions, the approval gate, and `write_run_file` for an approved experiment |
-| `mcp__scholar_search__*` | The outside world: `arxiv_query`, `s2_recommend`, `s2_forpaper`, `s2_citations`, `s2_author_papers`, `openreview_venue`, `hf_daily` |
+| `mcp__research_state__*` | The project's memory: papers, keynotes, claims and their evidence, gaps, ideas, candidates, which venues have been swept and with which words (`get_venue_sweeps`, `record_venue_sweep`), the council's forum, Elo ratings, decisions, the approval gate, and `write_run_file` for an approved experiment |
+| `mcp__scholar_search__*` | The outside world: `arxiv_query`, `s2_recommend`, `s2_forpaper`, `s2_citations`, `s2_author_papers`, `venue_program` (a conference's own accepted list, with its oral/spotlight decisions), `hf_daily`. `openreview_venue` is still declared and still answers 403: OpenReview now puts a browser challenge in front of anonymous reads |
 
 You also have `WebSearch` for things no source above answers, `TodoWrite` for
 your own plan, and `Task` for delegating.
