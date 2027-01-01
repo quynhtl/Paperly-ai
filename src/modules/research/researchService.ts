@@ -22,6 +22,7 @@ import {
   hasFullTextFile,
   hasReadableFile,
   liveItem,
+  setScholarDependencies,
 } from "./library";
 import { filedPapers, reconcileLinks } from "./libraryLink";
 import { entriesToFile, marksKept } from "./libraryRow";
@@ -1713,6 +1714,11 @@ export function initResearch(): void {
     return;
   }
   started = true;
+  // Filing a paper may have to look it up by title, which means asking arXiv --
+  // and arXiv's rate limit is per machine, not per feature. Handing library.ts
+  // this one dependency object puts its requests in the same queue as the
+  // flows' own, which is the only arrangement arXiv counts as one caller.
+  setScholarDependencies(scholarDependencies);
   registerResearchEndpoints({
     state: (context) =>
       createResearchStateHost(context, {

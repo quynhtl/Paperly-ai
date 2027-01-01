@@ -135,6 +135,33 @@ export function pdfUrlsFor(paper: PaperRecord): string[] {
   return urls;
 }
 
+/**
+ * The page a person would open to read about this paper, or "".
+ *
+ * The last thing Paperly tries when no PDF can be had is to save this page, so
+ * that the item has *something* the reader in the app can open. Which means it
+ * must be a page, not one of the PDF links above: saving the `pdf?id=` URL that
+ * answered 403 a second ago would store the error page, titled as if it were
+ * the paper. Hence the OpenReview link is turned back into its forum page, a
+ * `.pdf` URL is not offered at all, and an arXiv id falls back to its abstract
+ * page -- the three shapes a kept paper's URL actually comes in.
+ *
+ * Empty for a paper with no URL and no arXiv id, which is a real answer: there
+ * is no page to save and the item stays as metadata.
+ */
+export function landingPageFor(paper: PaperRecord): string {
+  const url = (paper.url || "").trim();
+  const openreview = /openreview\.net\/(?:forum|pdf)\?id=([^\s&#]+)/i.exec(url);
+  if (openreview) {
+    return `https://openreview.net/forum?id=${openreview[1]}`;
+  }
+  if (/^https?:\/\//i.test(url) && !/\.pdf($|[?#])/i.test(url)) {
+    return url;
+  }
+  const { arxivId } = paperIdentity(paper.source, paper.sourceId, paper.url);
+  return arxivId ? `https://arxiv.org/abs/${arxivId}` : "";
+}
+
 /* ------------------------------------------------------------- item shape */
 
 export type ItemType = "preprint" | "conferencePaper" | "journalArticle";

@@ -237,6 +237,43 @@ function arxivThrottle(deps: ScholarDependencies): Throttle {
   return throttle;
 }
 
+/** What arXiv said, and how long Paperly is now holding it off for. */
+export interface ArxivAnswer {
+  status: number;
+  text: string;
+  /** Zero unless arXiv refused: then the back-off the throttle was given. */
+  waitMs: number;
+}
+
+/**
+ * One arXiv GET, through the one queue, with the refusal book-keeping.
+ *
+ * Exported because arXiv is asked from outside this server too: library.ts
+ * looks a paper up by title while filing it. That call has to go through *this*
+ * function rather than its own copy, because arXiv's limit is per caller, not
+ * per feature -- a filing request racing a digest's query is the burst arXiv
+ * answers 429 to, and a 429 collected by one of them has to slow the other
+ * down. The throttle and the strike count are keyed on the dependency object,
+ * and researchService hands out one of those for the whole app.
+ */
+export async function arxivGet(url: string, deps: ScholarDependencies): Promise<ArxivAnswer> {
+  const throttle = arxivThrottle(deps);
+  const answer = await throttle.run(() => deps.fetchText(url, { Accept: "application/atom+xml" }));
+  if (answer.status < 200 || answer.status >= 300) {
+    let waitMs = 0;
+    if (answer.status === 429 || answer.status === 0) {
+      const strikes = (arxivStrikes.get(deps) ?? 0) + 1;
+      arxivStrikes.set(deps, strikes);
+      waitMs = arxivBackoffMs(answer.retryAfter ?? "", strikes, deps.now());
+      throttle.penalize(waitMs);
+    }
+    return { status: answer.status, text: answer.text, waitMs };
+  }
+  // An answer clears the slate: the next refusal starts the back-off over.
+  arxivStrikes.delete(deps);
+  return { status: answer.status, text: answer.text, waitMs: 0 };
+}
+
 /* --------------------------------------------------------------- scoring */
 
 function clamp01(value: number): number {
@@ -738,20 +775,10 @@ async function arxivQuery(args: Record<string, unknown>, deps: ScholarDependenci
     encodeURIComponent(searchQuery(categories, keywords)) +
     `&start=0&max_results=${wanted}&sortBy=submittedDate&sortOrder=descending`;
 
-  const throttle = arxivThrottle(deps);
-  const answer = await throttle.run(() => deps.fetchText(url, { Accept: "application/atom+xml" }));
+  const answer = await arxivGet(url, deps);
   if (answer.status < 200 || answer.status >= 300) {
-    let waitMs = 0;
-    if (answer.status === 429 || answer.status === 0) {
-      const strikes = (arxivStrikes.get(deps) ?? 0) + 1;
-      arxivStrikes.set(deps, strikes);
-      waitMs = arxivBackoffMs(answer.retryAfter ?? "", strikes, deps.now());
-      throttle.penalize(waitMs);
-    }
-    return { text: arxivFailure(answer.status, waitMs), isError: true };
+    return { text: arxivFailure(answer.status, answer.waitMs), isError: true };
   }
-  // An answer clears the slate: the next refusal starts the back-off over.
-  arxivStrikes.delete(deps);
   const entries = parseArxivAtom(answer.text);
   if (!entries.length) {
     if (!/<feed[\s>]/.test(answer.text)) {
