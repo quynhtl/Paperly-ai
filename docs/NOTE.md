@@ -557,6 +557,50 @@ so the result no longer depends on guessing which constraint binds.
 
 Each of these cost real debugging time. They look like ordinary code.
 
+**The scholar server cannot see a project, and that is deliberate.**
+`researchService.ts` builds `scholar: () => createScholarSearchHost(scholarDependencies())`
+from **one** dependency object shared by every call, and the comment above it
+says why: the scholar tools take every id and keyword explicitly, so they need
+no flow or project context, and sharing the object is what makes the arXiv
+throttle hold across a whole flow. `ScholarDependencies` has no store, no
+project id and no turn. The endpoint *does* read `X-Paperly-Project`
+(`researchEndpoints.ts`) and throws it away for this host. So any wish of the
+form "let `venue_program` skip what this project already scored" is a change to
+that boundary, not a small feature: it needs a per-project host, which costs
+the shared throttle, or a read-only lookup injected into the one that exists.
+Decide it in an ADR before writing code.
+
+**A venue program is cached by the venue's label, never by its url.** For
+miniconf and Anthology the url identifies the venue, so the url looked like a
+safe key for years. PMLR broke that: every PMLR venue and every year is reached
+through the same volume index, so `https://proceedings.mlr.press/` is the
+`programUrl` of UAI 2025 *and* UAI 2026, and a url-keyed cache serves one
+year's rows for the other. `venuePrograms` is keyed by `source.label`
+("UAI 2026"), which is what actually names a venue and an edition.
+
+**A dev build must carry a version number above the newest marketplace
+release.** Add-on update compares the version **recorded in `extensions.json`**,
+not the bytes on disk, so a dev build numbered at or below what the marketplace
+serves gets silently replaced by the release -- this is how a released 0.9.41
+wiped the `venue_program` fix out of a dev profile. And a bumped
+`package.json` alone is not enough: the app keeps a stale
+`addonStartup.json.lz4`, so `extensions.json` still records the old number
+while the new code runs. Quit the app, delete that file, relaunch, then read
+`extensions.json` to confirm.
+
+**The venue chips and `resolveVenue` read one registry, on purpose.**
+`venueChoices()` is built from `MINICONF`, `ANTHOLOGY`, `PMLR` and `NO_SOURCE`.
+Adding a venue to any of them makes it appear in the picker with no UI change,
+and no chip can offer a name the sweep would then refuse. A second hand-written
+list in the UI is the exact failure the picker exists to end; a test asserts
+every non-blocked chip resolves to its own name plus a year.
+
+**`RESULT_LIMIT` cuts an answer by characters, and nothing fails when it
+does.** Every cut found so far was read by the model as the tool refusing, and
+it asked again with different words -- which is where a run's tokens go. When a
+tool's answer can be long, spend the budget in the widest shape that fits
+(full, trimmed, titles only) and say in the answer which shape it chose.
+
 **A chrome `<iframe>`'s presses keep going into the window's document.** A
 same-process frame in chrome has the frame element as its chrome event
 handler, so a `pointerdown` inside the dock carries on into `win.document` —
