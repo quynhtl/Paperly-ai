@@ -19,14 +19,25 @@
 //  * The ACL Anthology's XML, which carries abstracts inline (2648 of 2650
 //    papers in 2026.acl.xml) but no oral/poster decision at all -- ACL does not
 //    publish one. Its labels say which volume a paper is in, and nothing more.
+//  * PMLR's volume pages, added 2027-01-01 for UAI, which has no virtual site.
+//    Thinnest of the three: title, authors and a link, no decision (PMLR does
+//    not publish one) and no abstract (that sits one page per paper, 330 pages
+//    for UAI 2026). A sweep on it filters on titles alone, and says so.
+//    PMLR numbers volumes rather than dating them -- UAI 2026 is v337, 2025 is
+//    v286, with no arithmetic between them -- so the year is looked up in the
+//    volume index first, and that lookup is the reason this kind fetches twice.
 //
 // CVPR serves the dump but truncates it: 200 rows of 5163, with the rest only
-// behind the authenticated API. That is not a sweep, so this module says so
+// behind the authenticated API. Its proceedings on openaccess.thecvf.com are
+// the whole list, but that host answered 403 to an ordinary request on
+// 2027-01-01 and 200 only to a browser's user agent, and dressing a script up
+// as a browser is the same evasion this module exists to avoid.
+// That is not a sweep, so this module says so
 // rather than scoring the first 200 papers as if they were the venue.
 //
 // Pure: no Zotero global, no DOM. The test loads it straight into Node.
 
-export type VenueKind = "miniconf" | "anthology";
+export type VenueKind = "miniconf" | "anthology" | "pmlr";
 
 export interface VenueSource {
   kind: VenueKind;
@@ -36,8 +47,12 @@ export interface VenueSource {
   /** The accepted-paper list. */
   programUrl: string;
   /** Second file, fetched only when abstracts are asked for. "" when the
-   *  program already carries them, as the Anthology's does. */
+   *  program already carries them, as the Anthology's does, and when there is
+   *  no such file at all, as on PMLR. */
   abstractsUrl: string;
+  /** pmlr only: what PMLR calls this venue in its volume index, which is where
+   *  the year's volume number has to be read from before anything is fetched. */
+  volumeName?: string;
 }
 
 export interface VenueRow {
@@ -110,6 +125,21 @@ const ANTHOLOGY: Record<string, AnthologyVenue> = {
   findings: { slug: "findings", name: "Findings" },
 };
 
+interface PmlrVenue {
+  /** The name as the volume index writes it: "Proceedings of UAI 2026". */
+  name: string;
+}
+
+/** PMLR hosts ICML and AISTATS too, and they are not here: both publish a
+ *  virtual site that carries the oral/spotlight decision, which PMLR does not.
+ *  A venue belongs here only when PMLR is the best open source for it. */
+const PMLR: Record<string, PmlrVenue> = {
+  uai: { name: "UAI" },
+};
+
+/** Where the volume for a year is looked up. 44 KB on 2027-01-01. */
+const PMLR_INDEX = "https://proceedings.mlr.press/";
+
 const ALIASES: Record<string, string> = {
   nips: "neurips",
   neurips: "neurips",
@@ -122,10 +152,9 @@ const ALIASES: Record<string, string> = {
  * otherwise spend the same afternoon finding out.
  */
 const NO_SOURCE: Record<string, string> = {
-  aaai: "AAAI publishes through OJS, and ojs.aaai.org's API answered 403 on 2026-12-07; there is no bulk list of accepted papers, only one page per article",
-  kdd: "KDD's site had no accepted-paper list at any path tried on 2026-12-07 (every one answered 404), and ACM's library is not open to a script",
+  aaai: "AAAI publishes through OJS, and ojs.aaai.org now answers every request with an Anubis proof-of-work page (\"Making sure you're not a bot!\", measured 2027-01-01, HTTP 200 with the wall as the body rather than the 403 it gave on 2026-12-07); there is no bulk list of accepted papers behind it, only one page per article",
+  kdd: "KDD's site had no accepted-paper list at any path tried on 2026-12-07 or 2027-01-01 (every one answered 404), and ACM's library answers 403 to a script",
   colm: "COLM runs on OpenReview, which is the wall this tool exists to go around",
-  uai: "UAI has no public program dump; its proceedings are on PMLR, which lists papers but no decisions",
 };
 
 /** "ICML 2026", "icml2026", "ICML.cc/2026/Conference" all mean the same venue. */
@@ -168,6 +197,20 @@ export function resolveVenue(input: string): VenueSource | VenueFailure {
     };
   }
 
+  const pmlr = PMLR[key];
+  if (pmlr) {
+    return {
+      kind: "pmlr",
+      label: `${pmlr.name} ${year}`,
+      year,
+      // Not the volume: which volume holds this year is only knowable from the
+      // index, so that is what gets fetched first.
+      programUrl: PMLR_INDEX,
+      abstractsUrl: "",
+      volumeName: pmlr.name,
+    };
+  }
+
   const anthology = ANTHOLOGY[key];
   if (anthology) {
     return {
@@ -191,7 +234,12 @@ function sweepableVenues(): string {
     .filter((venue) => venue.slug !== "cvpr")
     .map((venue) => venue.name);
   const acl = Object.values(ANTHOLOGY).map((venue) => venue.name);
-  return `${mini.join(", ")} (with the venue's own oral/spotlight decision) and ${acl.join(", ")} (volume only, no decision)`;
+  const pmlr = Object.values(PMLR).map((venue) => venue.name);
+  return (
+    `${mini.join(", ")} (with the venue's own oral/spotlight decision), ` +
+    `${acl.join(", ")} (volume only, no decision) and ` +
+    `${pmlr.join(", ")} (titles only, no decision and no abstract)`
+  );
 }
 
 /* ------------------------------------------------- the virtual-site dump */
@@ -447,6 +495,158 @@ export function parseAnthologyProgram(body: string, source: VenueSource): VenueP
   return { rows, total: rows.length, counts };
 }
 
+/* ------------------------------------------------------------------ PMLR */
+
+/**
+ * PMLR's pages are HTML, not XML: entities the Anthology never carries turn up
+ * here, and &nbsp; is the one that matters -- it is what separates every pair
+ * of author names, so leaving it alone spells them "Alice&nbsp;Bob".
+ */
+function htmlText(fragment: string): string {
+  return unescapeXml(fragment)
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Which volume holds this venue's year.
+ *
+ * PMLR numbers volumes in the order they are published, so UAI runs v115,
+ * v124, v161, v180, v216, v244, v286, v337 for 2019 through 2026: there is no
+ * arithmetic that gets from a year to a number, and the index is the only
+ * place the pairing is written down.
+ *
+ * The match insists on "Proceedings of <name> <year>" because the index also
+ * lists workshops held at a venue -- "TerraBytes at ICML 2025" -- and sweeping
+ * a workshop while reporting the conference would be the wrong venue
+ * altogether.
+ */
+export function pmlrVolumeUrl(index: string, source: VenueSource): string | VenueFailure {
+  const name = source.volumeName ?? "";
+  if (!name) {
+    return { error: `${source.label} has no PMLR volume name, so its volume cannot be looked up.` };
+  }
+  const wanted = new RegExp(
+    `<a href="(v\\d+)"[^>]*>\\s*<b>[^<]*</b>\\s*</a>\\s*Proceedings of ${escapeRegExp(name)} ${source.year}\\b`,
+    "i",
+  );
+  const volume = wanted.exec(index)?.[1];
+  if (!volume) {
+    return {
+      error:
+        `PMLR's index has no "Proceedings of ${name} ${source.year}" volume (${PMLR_INDEX}). ` +
+        "A volume appears only once the proceedings are published, which is after the conference has happened. " +
+        "Check the year, and do not sweep a different venue instead.",
+    };
+  }
+  return `${PMLR_INDEX}${volume}/`;
+}
+
+/**
+ * A volume page: title, authors and a link per paper, and nothing else a sweep
+ * can filter on.
+ *
+ * Every row's decision is "accepted". PMLR publishes proceedings, not
+ * decisions -- there is no oral, no spotlight, no volume split -- and a sweep
+ * that guessed one would be inventing the single number it exists to report.
+ * The abstract is on a page of its own per paper, 330 of them for UAI 2026, so
+ * it is not fetched at all: `venue_program` says the rows are titles only and
+ * the scout filters on what is there.
+ */
+export function parsePmlrProgram(body: string, source: VenueSource, volumeUrl: string): VenueProgram | VenueFailure {
+  const rows: VenueRow[] = [];
+  for (const block of body.split('<div class="paper">').slice(1)) {
+    const title = htmlText(/<p class="title">([\s\S]*?)<\/p>/.exec(block)?.[1] ?? "");
+    if (!title) {
+      continue;
+    }
+    const authors = htmlText(/<span class="authors">([\s\S]*?)<\/span>/.exec(block)?.[1] ?? "")
+      .split(/[,;]/)
+      .map((name) => name.trim())
+      .filter(Boolean);
+    // The abs page is both the stable link and the only id PMLR gives a paper:
+    // "alfarra26a", unique inside the volume and meaningless outside it, which
+    // is why the venue and year go in front of it.
+    const abs = /href="([^"]*\/v\d+\/([^"/]+)\.html)"/.exec(block);
+    const key = abs?.[2] ?? "";
+    if (!key) {
+      continue;
+    }
+    rows.push({
+      id: `${slugOf(source.label)}-${key}`,
+      key,
+      title,
+      authors,
+      decision: "accepted",
+      rawDecision: "",
+      keywords: [],
+      link: abs?.[1] ?? volumeUrl,
+      abstract: "",
+    });
+  }
+  if (!rows.length) {
+    return {
+      error:
+        `PMLR's volume for ${source.label} (${volumeUrl}) listed no papers. ` +
+        "The page may have changed shape; report it and move on.",
+    };
+  }
+  return { rows, total: rows.length, counts: { accepted: rows.length } };
+}
+
+/* ------------------------------------------------------- what to offer */
+
+export interface VenueChoice {
+  /** "ICML": what a chip says, and what `resolveVenue` takes. */
+  name: string;
+  /** What a sweep of it would carry, or "blocked" when there is no sweep. */
+  kind: VenueKind | "blocked";
+  /** Why it cannot be swept. Empty for every venue that can. */
+  reason: string;
+}
+
+/** CVPR sits in MINICONF so that a sweep naming it fails with its own numbers.
+ *  A picker has no numbers to show yet, so it needs the short version. */
+const CVPR_PARTIAL =
+  "CVPR's virtual site publishes 200 of its 5163 accepted papers and keeps the rest behind an API that needs " +
+  "credentials; its open-access proceedings answered 403 to anything but a browser on 2027-01-01";
+
+/**
+ * Every venue a person could name, and what naming it would get them.
+ *
+ * Built from the same three registries a sweep resolves against, so a venue
+ * added to one of them shows up here without a second list to keep in step --
+ * the drift between a picker and what the tool accepts being exactly the
+ * failure a picker is supposed to end.
+ */
+export function venueChoices(): VenueChoice[] {
+  const choices: VenueChoice[] = [];
+  for (const venue of Object.values(MINICONF)) {
+    if (venue.slug === "cvpr") {
+      continue;
+    }
+    choices.push({ name: venue.name, kind: "miniconf", reason: "" });
+  }
+  for (const venue of Object.values(ANTHOLOGY)) {
+    choices.push({ name: venue.name, kind: "anthology", reason: "" });
+  }
+  for (const venue of Object.values(PMLR)) {
+    choices.push({ name: venue.name, kind: "pmlr", reason: "" });
+  }
+  choices.push({ name: MINICONF.cvpr.name, kind: "blocked", reason: CVPR_PARTIAL });
+  for (const [key, reason] of Object.entries(NO_SOURCE)) {
+    choices.push({ name: key.toUpperCase(), kind: "blocked", reason });
+  }
+  return choices;
+}
+
 /* ------------------------------------------------------------ selecting */
 
 export interface VenueQuery {
@@ -496,8 +696,12 @@ export function venueLabel(row: VenueRow, source: VenueSource): string {
 
 /** "6797 papers: 169 oral, 742 spotlight, 5886 poster" -- the sweep's headline. */
 export function countsLine(program: VenueProgram): string {
-  const parts = Object.entries(program.counts)
-    .sort((a, b) => rankOf(a[0]) - rankOf(b[0]))
-    .map(([decision, count]) => `${count} ${decision}`);
+  const entries = Object.entries(program.counts).sort((a, b) => rankOf(a[0]) - rankOf(b[0]));
+  // A source that publishes no decision has one bucket holding everything, and
+  // "330 accepted papers: 330 accepted" says the same number twice.
+  if (entries.length === 1 && entries[0][0] === "accepted" && entries[0][1] === program.total) {
+    return `${program.total} accepted papers`;
+  }
+  const parts = entries.map(([decision, count]) => `${count} ${decision}`);
   return `${program.total} accepted papers: ${parts.join(", ")}`;
 }

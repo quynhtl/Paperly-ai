@@ -20,13 +20,15 @@
 // the whole digest with it.
 
 import type { McpHost, McpTool, McpToolResult } from "../../agent/mcpProtocol";
-import type { VenueProgram, VenueRow, VenueSource } from "../venueProgram.ts";
+import type { VenueFailure, VenueProgram, VenueRow, VenueSource } from "../venueProgram.ts";
 import {
   attachAbstracts,
   countsLine,
   isFailure,
   parseAnthologyProgram,
   parseMiniconfProgram,
+  parsePmlrProgram,
+  pmlrVolumeUrl,
   resolveVenue,
   selectVenueRows,
   venueLabel,
@@ -1048,7 +1050,7 @@ export function clearVenueCache(): void {
   venuePrograms.clear();
 }
 
-function venueFetchFailure(status: number, body: string, source: VenueSource): string {
+function venueFetchFailure(status: number, body: string, source: VenueSource, url: string): string {
   if (status === 0) {
     return (
       `${source.label}'s program could not be reached at all (${collapse(body).slice(0, 200)}). ` +
@@ -1057,7 +1059,7 @@ function venueFetchFailure(status: number, body: string, source: VenueSource): s
   }
   if (status === 404) {
     return (
-      `There is no program for ${source.label} at ${source.programUrl}. ` +
+      `There is no program for ${source.label} at ${url}. ` +
       "Check the year: a venue has no accepted papers to sweep until it announces them, and a year that has not " +
       "happened yet never will have. Do not sweep a different venue instead."
     );
@@ -1071,20 +1073,37 @@ async function venueProgram(args: Record<string, unknown>, deps: ScholarDependen
     return { text: source.error, isError: true };
   }
   const notes: string[] = [];
-  const cached = venuePrograms.get(source.programUrl);
+  // Keyed by label, not by url: a PMLR source's url is the volume index, which
+  // every venue and every year on PMLR shares, so UAI 2025 would be served
+  // UAI 2026's rows out of the cache.
+  const cached = venuePrograms.get(source.label);
   const fresh = cached && deps.now() - cached.at < VENUE_CACHE_MS ? cached : undefined;
   let program = fresh?.program;
   let abstracts = fresh ? fresh.abstracts : source.kind === "anthology";
 
   if (!program) {
-    const answer = await deps.fetchText(source.programUrl, { Accept: "application/json" }, { timeoutMs: VENUE_TIMEOUT_MS });
+    const accept = source.kind === "miniconf" ? "application/json" : "text/html, application/xml";
+    const answer = await deps.fetchText(source.programUrl, { Accept: accept }, { timeoutMs: VENUE_TIMEOUT_MS });
     if (answer.status < 200 || answer.status >= 300) {
-      return { text: venueFetchFailure(answer.status, answer.text, source), isError: true };
+      return { text: venueFetchFailure(answer.status, answer.text, source, source.programUrl), isError: true };
     }
-    const parsed =
-      source.kind === "miniconf"
-        ? parseMiniconfProgram(answer.text, source)
-        : parseAnthologyProgram(answer.text, source);
+    let parsed: VenueProgram | VenueFailure;
+    if (source.kind === "pmlr") {
+      // The first answer is the volume index, which says where this year is.
+      const volumeUrl = pmlrVolumeUrl(answer.text, source);
+      if (isFailure(volumeUrl)) {
+        return { text: volumeUrl.error, isError: true };
+      }
+      const volume = await deps.fetchText(volumeUrl, { Accept: "text/html" }, { timeoutMs: VENUE_TIMEOUT_MS });
+      if (volume.status < 200 || volume.status >= 300) {
+        return { text: venueFetchFailure(volume.status, volume.text, source, volumeUrl), isError: true };
+      }
+      parsed = parsePmlrProgram(volume.text, source, volumeUrl);
+    } else if (source.kind === "miniconf") {
+      parsed = parseMiniconfProgram(answer.text, source);
+    } else {
+      parsed = parseAnthologyProgram(answer.text, source);
+    }
     if (isFailure(parsed)) {
       return { text: parsed.error, isError: true };
     }
@@ -1105,7 +1124,7 @@ async function venueProgram(args: Record<string, unknown>, deps: ScholarDependen
     }
   }
 
-  venuePrograms.set(source.programUrl, { at: deps.now(), program, abstracts });
+  venuePrograms.set(source.label, { at: deps.now(), program, abstracts });
 
   const match = toStringArray(args.match);
   const only = String(args.only ?? "all");
@@ -1195,6 +1214,13 @@ async function venueProgram(args: Record<string, unknown>, deps: ScholarDependen
   if (source.kind === "anthology") {
     notes.push(
       "ACL publishes no oral/poster decision, so these labels name the volume. Do not score quality as if a volume were a talk.",
+    );
+  }
+  if (source.kind === "pmlr") {
+    notes.push(
+      "PMLR publishes proceedings, not decisions, so every label here is \"accepted\" and says nothing about quality. " +
+        "It keeps each abstract on a page of its own, so these rows are titles and authors only: `match` words are " +
+        "read against the title alone, and a word that would only appear in an abstract will find nothing here.",
     );
   }
   return listResult(header, papers, notes);

@@ -2269,6 +2269,40 @@
   font: inherit;
 }
 
+/* The conference chips. A grid rather than stacked rows so every group label
+   shares one column and the chips start on the same line, which is what makes
+   five rows read as one control instead of five. The rows are `display:
+   contents` for that: they group in the markup and lay out in the grid. */
+.paperly-research .pr-venues {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+.paperly-research .pr-venue-row {
+  display: contents;
+}
+.paperly-research .pr-venue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.paperly-research .pr-venues .pr-chip {
+  background: transparent;
+  color: inherit;
+}
+.paperly-research .pr-venues button.pr-chip:hover:not(:disabled) {
+  background: var(--pr-hover);
+}
+/* Nothing happens when it is clicked, so it must not look like the others:
+   dashed, muted, and no hover. The reason is in its title. */
+.paperly-research .pr-chip--blocked {
+  border-style: dashed;
+  color: var(--pr-muted);
+  cursor: help;
+}
+
 .paperly-research .pr-stage-list {
   display: flex;
   flex-direction: column;

@@ -13,8 +13,11 @@ import {
   miniconfDecision,
   parseAnthologyProgram,
   parseMiniconfProgram,
+  parsePmlrProgram,
+  pmlrVolumeUrl,
   resolveVenue,
   selectVenueRows,
+  venueChoices,
   venueLabel,
 } from "../../src/modules/research/venueProgram.ts";
 
@@ -177,4 +180,128 @@ test("selecting reads title, keywords and abstract, and never cuts the orals off
   assert.equal(talks.matched, 4);
   assert.equal(selectVenueRows(withAbstracts, { match: [], only: "oral", limit: 10 }).matched, 2);
   assert.equal(selectVenueRows(withAbstracts, { match: ["nothing here"], only: "all", limit: 10 }).matched, 0);
+});
+
+/* ----------------------------------------------------------------- PMLR */
+
+const uai = resolveVenue("UAI 2026");
+
+test("UAI resolves to PMLR's volume index, not to a volume", () => {
+  assert.equal(uai.kind, "pmlr");
+  assert.equal(uai.label, "UAI 2026");
+  assert.equal(uai.programUrl, "https://proceedings.mlr.press/");
+  assert.equal(uai.volumeName, "UAI");
+  // No abstracts file exists, so nothing must go looking for one.
+  assert.equal(uai.abstractsUrl, "");
+});
+
+test("the volume for a year is read from the index, and a workshop is not it", () => {
+  const index = fixture("venue-pmlr-index.html");
+  assert.equal(pmlrVolumeUrl(index, uai), "https://proceedings.mlr.press/v337/");
+  assert.equal(pmlrVolumeUrl(index, resolveVenue("UAI 2025")), "https://proceedings.mlr.press/v286/");
+
+  // "TerraBytes at ICML 2025" is a workshop held at ICML. The index holds no
+  // proceedings for ICML 2025, so the lookup has to come back empty rather
+  // than hand a sweep a workshop's papers under the conference's name.
+  const icmlVenue = (year) => ({ ...uai, label: `ICML ${year}`, year, volumeName: "ICML" });
+  const workshopYear = pmlrVolumeUrl(index, icmlVenue(2025));
+  assert.ok(isFailure(workshopYear), `matched ${workshopYear}`);
+  assert.equal(pmlrVolumeUrl(index, icmlVenue(2026)), "https://proceedings.mlr.press/v306/");
+});
+
+test("a year PMLR has no volume for says so, and says why", () => {
+  const missing = pmlrVolumeUrl(fixture("venue-pmlr-index.html"), resolveVenue("UAI 2027"));
+  assert.ok(isFailure(missing));
+  assert.match(missing.error, /no "Proceedings of UAI 2027" volume/);
+  assert.match(missing.error, /after the conference has happened/);
+  assert.match(missing.error, /do not sweep a different venue instead/i);
+});
+
+test("a PMLR volume gives titles and authors, and claims no decision", () => {
+  const program = parsePmlrProgram(
+    fixture("venue-pmlr-volume.html"),
+    uai,
+    "https://proceedings.mlr.press/v337/",
+  );
+  assert.ok(!isFailure(program));
+  assert.equal(program.total, 3);
+  assert.equal(program.rows.length, 3);
+
+  const first = program.rows[0];
+  assert.equal(first.title, "Distilling Safe LLM Systems via Soft Prompts for On Device Settings");
+  // &nbsp; separates the names on the page; left alone it welds them together.
+  assert.deepEqual(first.authors, [
+    "Motasem Alfarra",
+    "Cristina Pinneri",
+    "Dana Kianfar",
+    "Mohammed Almousa",
+    "Christos Louizos",
+  ]);
+  assert.equal(first.key, "alfarra26a");
+  // The venue and year go in front: "alfarra26a" is unique inside one volume
+  // and meaningless in a corpus that files every venue under one source.
+  assert.equal(first.id, "uai-2026-alfarra26a");
+  assert.equal(first.link, "https://proceedings.mlr.press/v337/alfarra26a.html");
+  assert.equal(first.decision, "accepted");
+  assert.equal(first.rawDecision, "");
+  assert.equal(first.abstract, "");
+  assert.equal(venueLabel(first, uai), "accepted@UAI 2026");
+
+  // One bucket holding everything: the headline must not say 3 twice.
+  assert.equal(countsLine(program), "3 accepted papers");
+
+  // Ids stay apart across the volume.
+  assert.equal(new Set(program.rows.map((row) => row.id)).size, 3);
+});
+
+test("a PMLR page with no papers is a failure that names the volume", () => {
+  const empty = parsePmlrProgram("<main></main>", uai, "https://proceedings.mlr.press/v337/");
+  assert.ok(isFailure(empty));
+  assert.match(empty.error, /v337/);
+});
+
+test("matching a PMLR volume reads the title, because that is all there is", () => {
+  const program = parsePmlrProgram(
+    fixture("venue-pmlr-volume.html"),
+    uai,
+    "https://proceedings.mlr.press/v337/",
+  );
+  assert.equal(selectVenueRows(program, { match: ["conformal"], only: "all", limit: 5 }).matched, 1);
+  assert.equal(selectVenueRows(program, { match: ["soft prompts"], only: "all", limit: 5 }).matched, 1);
+  // PMLR carries no decision, so asking only for talks asks for nothing.
+  assert.equal(selectVenueRows(program, { match: [], only: "oral+spotlight", limit: 5 }).matched, 0);
+});
+
+test("UAI is sweepable now, and the venues that are not say why", () => {
+  const choices = venueChoices();
+  const named = (name) => choices.find((choice) => choice.name === name);
+
+  assert.equal(named("UAI").kind, "pmlr");
+  assert.equal(named("UAI").reason, "");
+  assert.equal(named("ICML").kind, "miniconf");
+  assert.equal(named("ACL").kind, "anthology");
+
+  // Every blocked venue carries its reason, and no sweepable one does.
+  for (const choice of choices) {
+    assert.equal(choice.reason === "", choice.kind !== "blocked", `${choice.name} ${choice.kind}`);
+  }
+  assert.match(named("CVPR").reason, /200 of its 5163/);
+  assert.match(named("AAAI").reason, /Anubis|not a bot/);
+  assert.match(named("COLM").reason, /OpenReview/);
+
+  // The chips are exactly what resolveVenue accepts: no name that a click
+  // would turn into "Paperly has no accepted-paper source for that".
+  for (const choice of choices.filter((entry) => entry.kind !== "blocked")) {
+    const source = resolveVenue(`${choice.name} 2026`);
+    assert.ok(!isFailure(source), `${choice.name}: ${source.error ?? ""}`);
+    assert.equal(source.label, `${choice.name} 2026`);
+  }
+});
+
+test("a venue with no source names the measurement, not a shrug", () => {
+  const aaai = resolveVenue("AAAI 2026");
+  assert.ok(isFailure(aaai));
+  assert.match(aaai.error, /Anubis/);
+  // UAI used to be on that list and is not any more.
+  assert.match(aaai.error, /UAI \(titles only/);
 });

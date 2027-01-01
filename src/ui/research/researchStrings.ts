@@ -154,6 +154,15 @@ export interface ResearchStrings {
     minutes(count: number): string;
     hours(count: number): string;
   };
+  /* the conference picker */
+  venues: {
+    /** Group labels: what a sweep of these venues would actually carry. */
+    withDecision: string;
+    volumeOnly: string;
+    titlesOnly: string;
+    blocked: string;
+    year: string;
+  };
   /* schedule */
   schedule: {
     heading: string;
@@ -353,6 +362,13 @@ const en: ResearchStrings = {
     minutes: (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`,
     hours: (count: number) => `${count} ${count === 1 ? "hour" : "hours"}`,
   },
+  venues: {
+    withDecision: "With decision",
+    volumeOnly: "Volume only",
+    titlesOnly: "Titles only",
+    blocked: "Cannot sweep",
+    year: "Year",
+  },
   schedule: {
     heading: "On a schedule",
     enable: "Run flows while I am away",
@@ -507,6 +523,13 @@ const zh: ResearchStrings = {
     days: (count: number) => `${count} 天`,
     minutes: (count: number) => `${count} 分钟`,
     hours: (count: number) => `${count} 小时`,
+  },
+  venues: {
+    withDecision: "含会议自己的评定",
+    volumeOnly: "仅分卷，无评定",
+    titlesOnly: "仅标题",
+    blocked: "无法扫描",
+    year: "年份",
   },
   schedule: {
     ...en.schedule,

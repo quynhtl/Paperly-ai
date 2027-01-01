@@ -921,6 +921,27 @@ the out-of-app harness for the rest.
     `<project>/out/`, with the name on the card, and the report quotes the path
     the gate answered with.
 
+### The conference picker
+
+Conference sweep is the one flow whose argument is a name the user can get
+wrong, so the chips above its box are checked by hand and by eye.
+
+11. Open `Conference sweep`. Five rows of chips sit above the box: with
+    decision, volume only, titles only, year, and the greyed row of venues that
+    cannot be swept. Hover a greyed chip: its reason appears, naming what was
+    measured. Nothing in the greyed row responds to a click.
+12. Click `NeurIPS`, then `2026`: the box reads "NeurIPS 2026" and both chips
+    are marked. Click `ICML`: only the name changes, the year stays. Click
+    `2025`: only the year changes. Type a venue by hand in lower case and watch
+    its chip light up.
+13. Narrow the window until the pane is about 600 px. The rows stay five, the
+    chips wrap, and the labels keep their own column -- no chip is clipped and
+    no row turns into a horizontal scroll.
+14. `UAI 2026` runs: the rows carry no decision (every label is `accepted@UAI
+    2026`) and the answer says so, and says the rows are titles only. `UAI
+    2027` fails with PMLR having no volume for it yet, not with a 404 about a
+    file.
+
 A flow itself costs real tokens on the user's own account; run one only when
 the change touches the runner, and prefer the out-of-app harness described in
 `RESEARCH-STUDIO.md` for that.

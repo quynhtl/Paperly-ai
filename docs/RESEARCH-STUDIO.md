@@ -1901,6 +1901,84 @@ the venue, not more -- so the venue path says to narrow `match` or to ask for
 `only: "oral+spotlight"`, and `commands/conference-sweep.md` and
 `agents/scout.md` say the same thing before the scout starts.
 
+## Naming the conference: the chips, and UAI
+
+The sweep's only input was a text box with the placeholder "ICLR 2027", and a
+name it did not know was found out late and expensively: the flow started, the
+coordinator spent a turn, and the answer came back as a sentence about
+sweepable venues. The user's words for it were that a misspelling "rất bất
+tiện" -- and the fix they asked for was to be shown the list and only have to
+add the year.
+
+**The chips come from the registry, not from a second list.** `venueChoices()`
+is built out of the same `MINICONF`, `ANTHOLOGY`, `PMLR` and `NO_SOURCE` maps
+that `resolveVenue` reads, so a venue added to one of them appears in the
+window with no UI change, and a chip can never offer a name the sweep would
+then refuse. A test asserts exactly that: every chip that is not blocked
+resolves, and its label comes back as the chip's own name plus the year.
+
+**The year stays the user's.** `venuePick.ts` holds the whole rule, because the
+two halves of "ICML 2026" live in one box and either click could destroy the
+other's half: clicking a conference keeps the year already typed, clicking a
+year keeps the conference, and with no year yet the text ends in a space so the
+caret lands where the year goes. The years offered are this one and the two
+before it -- this one included even in January, when no program for it can
+exist yet, because the sweep answers that question in a sentence and a picker
+that hid the current year would be wrong for the other eleven months.
+
+**The venues that cannot be swept are shown, greyed.** Listing only what works
+would leave the biggest vision conference off the list with no explanation, and
+"where is CVPR" is a question the window should answer without a flow being
+started. Each blocked chip carries the measurement that rules it out, in the
+tool's own words.
+
+### UAI, and what a third source is allowed to be
+
+The reason UAI had been refused -- "PMLR lists papers but no decisions" -- did
+not survive being read next to the ACL branch, which is accepted on exactly
+those terms. Measured 2027-01-01:
+
+| Source | Answer |
+| --- | --- |
+| `proceedings.mlr.press/` (the volume index) | 200, 44 KB |
+| `proceedings.mlr.press/v337/` (UAI 2026) | 200, 328 KB, **330 papers** with titles, authors and links |
+| `ojs.aaai.org/index.php/AAAI/issue/archive` | 200 -- and the body is an Anubis proof-of-work wall |
+| `openaccess.thecvf.com/CVPR2025` | 403 to an ordinary request, 200 only to a browser's user agent |
+| `kdd2026.kdd.org`, `kdd.org/kdd2026`, `dl.acm.org` | 404, 404, 403 |
+
+So one of the five opened and four did not. AAAI's wall and CVPR's user-agent
+gate are both measures put there to require a person, and dressing a script up
+as a browser is the same evasion the OpenReview decision already refused
+(ADR-0010). AAAI's entry in `NO_SOURCE` was rewritten to say what it does now
+rather than the 403 it gave in December -- a reason a month out of date sends
+the next reader down the wrong path.
+
+**PMLR is a third shape, thinner than the other two.** No decision: every label
+is `accepted@UAI 2026`, and the scout is told in the answer that it says
+nothing about quality. No abstract either -- PMLR keeps each one on its own
+page, 330 pages for one volume -- so `match` words are read against the title
+alone, and the answer says that too, because a word that only ever appears in
+an abstract will silently find nothing here.
+
+**It fetches twice, and that is the interesting part.** PMLR numbers volumes in
+publication order: UAI is v115, v124, v161, v180, v216, v244, v286, v337 for
+2019 through 2026. No arithmetic gets from a year to a number, so the index is
+fetched first and the year is looked up in it. The lookup insists on
+"Proceedings of <name> <year>" because the index also lists workshops held at a
+venue -- "TerraBytes at ICML 2025" -- and a loose match would hand a sweep a
+workshop's papers under the conference's name. Relaxing that pattern is what
+the test for it checks.
+
+**The cache key stopped being the url.** It was `source.programUrl`, which is
+the venue's own file for the other two kinds and the shared volume index for
+every PMLR venue and year -- so UAI 2025 would have been served UAI 2026's rows
+out of the cache. It is `source.label` now, which is what identifies a venue
+and an edition.
+
+**And one line of the headline changed.** A source with a single bucket made
+`countsLine` say "330 accepted papers: 330 accepted". It now drops the
+breakdown when the breakdown is the total.
+
 ## A conference is not a day: venue folders
 
 A sweep sees a slice of a conference, and nothing in the window said so.
