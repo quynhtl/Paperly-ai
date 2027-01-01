@@ -8,7 +8,9 @@
 import React from "react";
 import { AgentMarkdown } from "../agent/AgentMarkdown";
 import type { Coverage } from "../../modules/research/coverage";
-import type { FlowId, FlowRun, StageRun } from "../../modules/research/types";
+import type { CorpusEntry, FlowId, FlowRun, StageRun, VenueSweepRecord } from "../../modules/research/types";
+import { isFailure, resolveVenue } from "../../modules/research/venueProgram";
+import { sweepProgress } from "../../modules/research/venueSweep";
 import { ApprovalGate } from "./ApprovalGate";
 import { researchStrings } from "./researchStrings";
 import { VenuePicker } from "./VenuePicker";
@@ -23,6 +25,10 @@ export interface FlowRunnerProps {
   argument: string;
   /** What window this flow would cover, for the two flows that read one. */
   coverage: Coverage | null;
+  /** Every venue record of this project, for the sweep line. */
+  venueSweeps: VenueSweepRecord[];
+  /** This project's scored papers, to count what a venue has had scored. */
+  corpus: CorpusEntry[];
   onArgument: (value: string) => void;
   onRun: () => void;
   onStop: () => void;
@@ -120,6 +126,66 @@ function CoverageLine({
   );
 }
 
+/**
+ * How far this project has got with the venue in the box.
+ *
+ * The numbers are not new -- the venue folder in All papers has carried them
+ * since venue folders arrived -- but they were in the wrong place. The
+ * decision they answer ("run it again? with which words?") is taken here, at
+ * the Run button, and it was being taken with the answer three clicks away in
+ * another tab, the word list hidden in a tooltip.
+ *
+ * Every word is listed, never a count with the rest folded away: the list is
+ * the thing being read, and a word you cannot see is a word you will spend
+ * again.
+ */
+function SweepSoFar({
+  argument,
+  venueSweeps,
+  corpus,
+  isZh,
+}: {
+  argument: string;
+  venueSweeps: VenueSweepRecord[];
+  corpus: CorpusEntry[];
+  isZh: boolean;
+}) {
+  const strings = researchStrings(isZh);
+  // Only once the text names a venue a sweep could actually read. Half a name
+  // in a box that is being typed into is not a question anybody asked.
+  const source = resolveVenue(argument);
+  if (isFailure(source)) {
+    return null;
+  }
+  const progress = sweepProgress(source.label, venueSweeps, corpus);
+  return (
+    <div className="pr-sweep-so-far">
+      <span className="pr-sweep-line">
+        <strong>{progress.venue}</strong>
+        {" — "}
+        {progress.sweeps === 0
+          ? strings.sweepSoFar.never
+          : progress.accepted > 0
+            ? strings.sweepSoFar.scored(progress.scored, progress.accepted, progress.sweeps)
+            : strings.sweepSoFar.scoredUnknown(progress.scored, progress.sweeps)}
+      </span>
+      {progress.words.length ? (
+        <>
+          <span className="pr-sweep-words">
+            <span className="pr-side-label">{strings.sweepSoFar.words}</span>
+            {progress.words.map((word) => (
+              <span className="pr-chip pr-chip--spent" key={word.toLowerCase()}>
+                {word}
+              </span>
+            ))}
+          </span>
+          <span className="pr-sweep-why">{strings.sweepSoFar.wordsWhy}</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function duration(stage: StageRun): string {
   const end = stage.endedAt ?? Date.now();
   const seconds = Math.max(0, (end - stage.startedAt) / 1000);
@@ -160,6 +226,8 @@ export function FlowRunner({
   canRun,
   argument,
   coverage,
+  venueSweeps,
+  corpus,
   onArgument,
   onRun,
   onStop,
@@ -218,6 +286,10 @@ export function FlowRunner({
           placeholder={placeholder}
           value={argument}
         />
+      ) : null}
+
+      {flow === "conference-sweep" ? (
+        <SweepSoFar argument={argument} corpus={corpus} isZh={isZh} venueSweeps={venueSweeps} />
       ) : null}
 
       {!run ? (

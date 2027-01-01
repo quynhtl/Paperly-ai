@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   mergeVenueSweep,
   mergeWords,
+  sweepProgress,
   sweptFraction,
 } from "../../src/modules/research/venueSweep.ts";
 
@@ -100,4 +101,79 @@ test("how much of a venue has been scored, when the venue said how big it is", (
   assert.equal(sweptFraction(33, 0), null);
   // More scored than accepted cannot be shown as more than all of it.
   assert.equal(sweptFraction(99, 10), 1);
+});
+
+/* --------------------------------------------------- how far it has got */
+
+const sweep = (over = {}) => ({
+  projectId: "p1",
+  venue: "EMNLP 2026",
+  accepted: 3066,
+  oral: 0,
+  spotlight: 0,
+  poster: 0,
+  words: ["agent memory", "tool use"],
+  sweeps: 1,
+  lastAt: NOW,
+  ...over,
+});
+
+const row = (paper, label = "") => ({ paper: { label: "", ...paper }, candidate: { label } });
+
+test("a venue's progress counts only the rows its own program produced", () => {
+  const entries = [
+    row({ source: "venue", venue: "EMNLP 2026", label: "main@EMNLP 2026" }),
+    row({ source: "venue", venue: "EMNLP 2026", label: "main@EMNLP 2026" }),
+    row({ source: "venue", venue: "ICML 2026", label: "oral@ICML 2026" }),
+    // An arXiv preprint aiming at EMNLP. The conference never accepted it, and
+    // counting it would report the project further through than it is.
+    row({ source: "arxiv", venue: "EMNLP 2026", label: "preprint" }),
+  ];
+  const progress = sweepProgress("EMNLP 2026", [sweep()], entries);
+  assert.equal(progress.venue, "EMNLP 2026");
+  assert.equal(progress.scored, 2);
+  assert.equal(progress.accepted, 3066);
+  assert.equal(progress.sweeps, 1);
+  assert.deepEqual(progress.words, ["agent memory", "tool use"]);
+  assert.ok(progress.fraction > 0 && progress.fraction < 0.001);
+});
+
+test("what the user typed finds the record the program wrote", () => {
+  // The box is the user's to type in, and the chips are not the only way in.
+  const progress = sweepProgress("emnlp  2026", [sweep()], [
+    row({ source: "venue", venue: "EMNLP 2026", label: "main@EMNLP 2026" }),
+  ]);
+  assert.equal(progress.scored, 1);
+  assert.equal(progress.sweeps, 1);
+  // The venue is spelled as the program spells it, not as it was typed.
+  assert.equal(progress.venue, "EMNLP 2026");
+});
+
+test("a venue nobody has swept says nothing has been swept, not zero of zero", () => {
+  const progress = sweepProgress("NAACL 2026", [sweep()], []);
+  assert.equal(progress.sweeps, 0);
+  assert.equal(progress.scored, 0);
+  assert.equal(progress.accepted, 0);
+  // null, not 0: "0% of the venue" and "nobody knows how big the venue is" are
+  // different answers, and the line says different things about them.
+  assert.equal(progress.fraction, null);
+  assert.deepEqual(progress.words, []);
+});
+
+test("a sweep that never read the venue's total still reports its words", () => {
+  const progress = sweepProgress("EMNLP 2026", [sweep({ accepted: 0 })], [
+    row({ source: "venue", venue: "EMNLP 2026", label: "main@EMNLP 2026" }),
+  ]);
+  assert.equal(progress.scored, 1);
+  assert.equal(progress.fraction, null);
+  assert.equal(progress.sweeps, 1);
+  assert.deepEqual(progress.words, ["agent memory", "tool use"]);
+});
+
+test("a row that lost its venue field is still placed by its label", () => {
+  const progress = sweepProgress("EMNLP 2026", [sweep()], [
+    row({ source: "venue", venue: "", label: "main@EMNLP 2026" }),
+    row({ source: "venue", venue: "", label: "" }, "main@EMNLP 2026"),
+  ]);
+  assert.equal(progress.scored, 2);
 });

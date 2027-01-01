@@ -557,6 +557,60 @@ so the result no longer depends on guessing which constraint binds.
 
 Each of these cost real debugging time. They look like ordinary code.
 
+**The scholar server sees exactly one thing about a project, and widening that
+is an ADR.** It used to see nothing, and the comment in `researchService.ts`
+gave two reasons that read as one: the scholar tools take every id and keyword
+explicitly, and one shared dependency object is what makes the arXiv throttle
+hold across a whole flow. Measuring them apart is what ADR-0012 turned on. The
+throttle hangs off the **identity** of `ScholarDependencies`, in a `WeakMap` in
+`scholarSearchTools.ts`, so a second argument passed per request never touches
+it; the other reason was a design principle, and that is the one that changed.
+
+What the server may now know is `heldVenueRows(projectId, venue)` -- the
+`source_id` and label of the rows one project already holds for one named
+venue -- reaching `venue_program`, and only `venue_program`, through a
+`ScholarProject` kept separate from the dependencies. Not the question, not the
+scope, not a score, not another source, and nothing writable. A test calls the
+other six tools with that port attached and asserts none of them reaches for
+it, so the boundary cannot drift quietly.
+
+So the rule still holds in the shape it was first written down: anything of the
+form "let the scholar tools see X of the project" is a boundary change, not a
+small feature. Do not fold it into `ScholarDependencies` -- one object per
+request is one arXiv queue per request, which is the thing the shared object
+exists to prevent -- and decide it in an ADR before writing code.
+
+**A venue program is cached by the venue's label, never by its url.** For
+miniconf and Anthology the url identifies the venue, so the url looked like a
+safe key for years. PMLR broke that: every PMLR venue and every year is reached
+through the same volume index, so `https://proceedings.mlr.press/` is the
+`programUrl` of UAI 2025 *and* UAI 2026, and a url-keyed cache serves one
+year's rows for the other. `venuePrograms` is keyed by `source.label`
+("UAI 2026"), which is what actually names a venue and an edition.
+
+**A dev build must carry a version number above the newest marketplace
+release.** Add-on update compares the version **recorded in `extensions.json`**,
+not the bytes on disk, so a dev build numbered at or below what the marketplace
+serves gets silently replaced by the release -- this is how a released 0.9.41
+wiped the `venue_program` fix out of a dev profile. And a bumped
+`package.json` alone is not enough: the app keeps a stale
+`addonStartup.json.lz4`, so `extensions.json` still records the old number
+while the new code runs. Quit the app, delete that file, relaunch, then read
+`extensions.json` to confirm.
+
+**The venue chips and `resolveVenue` read one registry, on purpose.**
+`venueChoices()` is built from `MINICONF`, `ANTHOLOGY`, `PMLR` and `NO_SOURCE`.
+Adding a venue to any of them makes it appear in the picker with no UI change,
+and no chip can offer a name the sweep would then refuse. A second hand-written
+list in the UI is the exact failure the picker exists to end; a test asserts
+every non-blocked chip resolves to its own name plus a year.
+
+**`RESULT_LIMIT` cuts an answer by characters, and nothing fails when it
+does.** Every cut found so far was read by the model as the tool refusing, and
+it asked again with different words -- which is where a run's tokens go. When a
+tool's answer can be long, spend the budget in the widest shape that fits
+(full, trimmed, titles only) and say in the answer which shape it chose.
+
 **A chrome `<iframe>`'s presses keep going into the window's document.** A
 same-process frame in chrome has the frame element as its chrome event
 handler, so a `pointerdown` inside the dock carries on into `win.document` —

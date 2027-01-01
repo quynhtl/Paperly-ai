@@ -89,6 +89,23 @@ export interface ScholarDependencies {
   version: string;
 }
 
+/**
+ * The one thing this server is allowed to know about the project a flow is
+ * running for (ADR-0012). Separate from `ScholarDependencies` on purpose: the
+ * dependencies are shared across a whole flow, because that is what makes the
+ * arXiv throttle one caller, while this is per request, because the project is
+ * whatever `X-Paperly-Project` said on that request.
+ *
+ * Only `venue_program` reads it. Every other tool here takes every id and
+ * keyword explicitly and is handed nothing, and a test holds that.
+ */
+export interface ScholarProject {
+  /** From `X-Paperly-Project`, or null when the caller named no project. */
+  projectId: string | null;
+  /** The rows of one venue the project already holds: source_id -> label. */
+  heldVenueRows(venue: string): Promise<{ sourceId: string; label: string }[]>;
+}
+
 /* -------------------------------------------------------------- throttle */
 
 export interface Throttle {
@@ -661,7 +678,10 @@ export const SCHOLAR_SEARCH_TOOLS: McpTool[] = [
       "decision where it publishes one: oral, spotlight or poster. This is what a conference sweep runs on. ICML, ICLR, " +
       "NeurIPS, ECCV, ICCV and AISTATS carry decisions; ACL, EMNLP and Findings carry only which volume a paper is in, " +
       "because ACL publishes no decision. A venue with no readable program says so and says what was tried, rather than " +
-      `scoring a part of it. Filter with \`match\`: a venue has thousands of papers and this answer is short. ${NO_PDF}`,
+      "scoring a part of it. Filter with `match`: a venue has thousands of papers and this answer is short. Rows this " +
+      "project already scored in an earlier sweep are left out and counted, so a second sweep sees new papers rather " +
+      "than the slice the first one read; a row whose label has changed since is never left out, because that is the " +
+      `venue's verdict arriving. ${NO_PDF}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -724,6 +744,8 @@ export const SCHOLAR_SEARCH_TOOLS: McpTool[] = [
 
 const HOST_INSTRUCTIONS =
   "scholar-search reads arXiv, Semantic Scholar, the conferences' own programs and Hugging Face. " +
+  "venue_program leaves out the rows this project already scored, so reading a venue twice with the same words is " +
+  "answered honestly rather than repeated; everything else here knows nothing about the user's project. " +
   "A conference sweep runs on venue_program: OpenReview put a browser challenge in front of anonymous reads on " +
   "2026-12-06 and openreview_venue has answered 403 for every venue since, so it is kept only for the day that lifts. " +
   "arXiv is throttled to one request every three seconds, one at a time, as its terms of use require: expect arxiv_query to take seconds and batch your categories into one call. " +
@@ -1094,7 +1116,11 @@ function venueFetchFailure(status: number, body: string, source: VenueSource, ur
   return `${source.label}'s program answered HTTP ${status}. Report the status and move on.`;
 }
 
-async function venueProgram(args: Record<string, unknown>, deps: ScholarDependencies): Promise<McpToolResult> {
+async function venueProgram(
+  args: Record<string, unknown>,
+  deps: ScholarDependencies,
+  project?: ScholarProject,
+): Promise<McpToolResult> {
   const source = resolveVenue(String(args.venue ?? args.venueId ?? ""));
   if (isFailure(source)) {
     return { text: source.error, isError: true };
@@ -1156,12 +1182,49 @@ async function venueProgram(args: Record<string, unknown>, deps: ScholarDependen
   const match = toStringArray(args.match);
   const only = String(args.only ?? "all");
   const limit = toLimit(args.limit, 25, 100);
-  const selection = selectVenueRows(program, { match, only, limit });
+
+  // What this project has already read of this venue, so the same words cannot
+  // hand back the same slice twice (ADR-0012). A state that cannot be read
+  // hides nothing and says so: a filter that quietly turns itself off is worse
+  // than no filter, because nobody finds out.
+  let held: Map<string, string> | undefined;
+  if (project?.projectId) {
+    try {
+      held = new Map((await project.heldVenueRows(source.label)).map((row) => [row.sourceId, row.label]));
+    } catch (error) {
+      held = undefined;
+      notes.push(
+        `Paperly could not read which rows this project already scored (${failureMessage(error)}), so none are hidden ` +
+          "here: check get_candidates before you spend a scoring slot.",
+      );
+    }
+  } else {
+    notes.push(
+      "This call named no project, so Paperly cannot tell which of these rows have been scored before and none are hidden.",
+    );
+  }
+
+  const selection = selectVenueRows(program, { match, only, limit, held, label: source.label });
   if (!selection.matched) {
     return {
       text:
         `${source.label}: ${countsLine(program)}. None of them match ${match.length ? `[${match.join(", ")}]` : "that filter"}. ` +
         "Widen the words rather than dropping them: this is the whole venue, so a miss here is a real answer about the venue.",
+    };
+  }
+  // Every match is ground this project has already covered. That is a
+  // different answer from "nothing matches", and the difference is the whole
+  // feature: the words are spent, not the venue.
+  if (!selection.rows.length) {
+    return {
+      text:
+        `${source.label}: ${countsLine(program)}. ` +
+        `${selection.matched === 1 ? "The one row" : `All ${selection.matched} rows`} matching ` +
+        `${match.length ? `[${match.join(", ")}]` : "that filter"} ` +
+        `${selection.matched === 1 ? "was" : "were"} already scored by this project in an earlier ` +
+        "sweep, so these words have nothing new behind them. venue_program has no cursor -- the same words always " +
+        "return the same slice -- so read get_venue_sweeps for the words this venue has already been swept with, and " +
+        "pick words that are not on that list.",
     };
   }
 
@@ -1216,10 +1279,20 @@ async function venueProgram(args: Record<string, unknown>, deps: ScholarDependen
   papers = papers.slice(0, shown);
 
   notes.push(
-    `${selection.matched} of ${program.total} papers match; ${shown} shown, strongest decision first.`,
+    selection.hidden
+      ? `${selection.matched} of ${program.total} papers match, ${selection.hidden} of them already scored by this ` +
+        `project and left out; ${shown} shown, strongest decision first.`
+      : `${selection.matched} of ${program.total} papers match; ${shown} shown, strongest decision first.`,
     'Write each row into write_candidates with source "venue", its source_id as given after "venue:", and `label` ' +
       "copied exactly: Paperly keeps the label on the paper, so the venue's decision outlives this run.",
   );
+  if (selection.hidden) {
+    notes.push(
+      `The ${selection.hidden} row(s) left out were scored by an earlier sweep of this venue, so no scoring slot is ` +
+        "spent on them twice. A row whose label has changed since -- the venue promoting a poster to an oral -- is " +
+        "never left out: that is the verdict arriving, and it is the news a second sweep exists to find.",
+    );
+  }
   if (detail === "short") {
     notes.push(
       "The abstracts are cut short, and the keywords left out, so that every matching row fits in one answer. " +
@@ -1456,6 +1529,7 @@ export async function callScholarSearchTool(
   name: string,
   args: Record<string, unknown>,
   deps: ScholarDependencies,
+  project?: ScholarProject,
 ): Promise<McpToolResult> {
   if (!SCHOLAR_SEARCH_TOOLS.some((tool) => tool.name === name)) {
     return {
@@ -1476,7 +1550,9 @@ export async function callScholarSearchTool(
       case "s2_author_papers":
         return await s2AuthorPapers(args, deps);
       case "venue_program":
-        return await venueProgram(args, deps);
+        // The only tool here handed the project. Everything else takes every
+        // id and keyword explicitly and is given nothing about the user.
+        return await venueProgram(args, deps, project);
       case "openreview_venue":
         return await openreviewVenue(args, deps);
       case "hf_daily":
@@ -1492,11 +1568,16 @@ export async function callScholarSearchTool(
   }
 }
 
-export function createScholarSearchHost(deps: ScholarDependencies): McpHost {
+/**
+ * `project` is this request's, `deps` are the whole flow's. Keeping them apart
+ * is what lets `venue_program` know which rows a project has read without
+ * breaking the arXiv throttle, which is held against the identity of `deps`.
+ */
+export function createScholarSearchHost(deps: ScholarDependencies, project?: ScholarProject): McpHost {
   return {
     serverInfo: { name: "scholar_search", title: "Scholar search", version: deps.version },
     instructions: HOST_INSTRUCTIONS,
     tools: () => SCHOLAR_SEARCH_TOOLS,
-    call: (name, args) => callScholarSearchTool(name, args, deps),
+    call: (name, args) => callScholarSearchTool(name, args, deps, project),
   };
 }

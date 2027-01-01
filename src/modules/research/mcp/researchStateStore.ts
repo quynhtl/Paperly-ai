@@ -53,6 +53,7 @@ import type {
 } from "./storeApi";
 import { randomHex } from "../../agent/util";
 import { mergeVenueSweep } from "../venueSweep.ts";
+import { VENUE_SOURCE, venueFromLabel } from "../venueFolder.ts";
 
 /* ---------------------------------------------------------------- schema */
 
@@ -1160,6 +1161,38 @@ function createStore(db: _ZoteroTypes.DB): ResearchStateStore {
       return (await rows(`SELECT * FROM venue_sweeps WHERE project_id=? ORDER BY last_at DESC`, [projectId])).map(
         venueSweepFrom,
       );
+    },
+
+    /**
+     * The rows of one venue this project already holds, by `source_id`.
+     *
+     * Only papers the venue's own program produced: `source = "venue"`. An
+     * arXiv row carries a `venue` field too, often the conference it is
+     * *hoping* for, and treating one of those as covered ground would hide a
+     * paper the venue has just accepted -- the opposite of the point.
+     *
+     * Which venue a row belongs to is read the way `venueFolderName` reads it:
+     * `papers.venue` first, then the venue half of the label ADR-0010 put on
+     * the paper. The match is on the venue's full label, "ICML 2026", so one
+     * year of a conference never hides another's.
+     */
+    async heldVenueRows(projectId: string, venue: string): Promise<{ sourceId: string; label: string }[]> {
+      const wanted = venue.trim().toLowerCase();
+      if (!wanted) {
+        return [];
+      }
+      const held = await rows(`SELECT source_id, venue, label FROM papers WHERE project_id=? AND source=?`, [
+        projectId,
+        VENUE_SOURCE,
+      ]);
+      return held
+        .filter((row) => {
+          const label = String(row.label ?? "");
+          const name = String(row.venue ?? "").trim() || venueFromLabel(label).trim();
+          return name.toLowerCase() === wanted;
+        })
+        .map((row) => ({ sourceId: String(row.source_id ?? ""), label: String(row.label ?? "") }))
+        .filter((row) => !!row.sourceId);
     },
 
     /**

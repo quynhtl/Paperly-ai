@@ -448,6 +448,99 @@ test("write_candidates takes a whole run and reports each paper's id", async () 
   assert.match(noScore.text, /"items\[0\]\.score" is required and must be a number/);
 });
 
+test("write_candidates says which rows this project had already scored", async () => {
+  // Two runs of the same paper, one of another: the read happens before the
+  // write, so "earlier" cannot include this call's own rows.
+  const store = fakeStore({
+    getCandidates: () =>
+      Promise.resolve([
+        { paperId: "pa0", score: 8, runAt: 1600000000000 },
+        { paperId: "pa0", score: 7, runAt: 1500000000000 },
+        { paperId: "pa2", score: 6, runAt: 1500000000000 },
+      ]),
+    writeCandidates: (projectId, runAt, items) => {
+      store.calls.push(["writeCandidates", projectId, runAt, items]);
+      return Promise.resolve(
+        items.map((item, index) => ({
+          id: `ca${index}`,
+          projectId,
+          paperId: `pa${index}`,
+          score: item.score,
+          relevance: item.relevance,
+          quality: item.quality,
+          signal: item.signal,
+          reason: item.reason,
+          label: item.label,
+          runAt,
+        })),
+      );
+    },
+  });
+  const items = [0, 1, 2].map((index) => ({
+    source: "arxiv",
+    source_id: `2501.0000${index}`,
+    title: `Paper ${index}`,
+    score: 9 - index,
+    relevance: 0.9,
+    quality: 0.8,
+    signal: 0.7,
+    reason: "It answers the question.",
+    label: "preprint",
+  }));
+  const result = await call("write_candidates", { items }, inFlow, deps({ store }));
+
+  assert.match(result.text, /Wrote 3 scored paper\(s\) for project p1, 2 of them scored before this run:/);
+  assert.match(result.text, /pa0 score 9 — Paper 0 \[already scored in 2 earlier runs\]/);
+  assert.match(result.text, /pa2 score 7 — Paper 2 \[already scored in 1 earlier run\]/);
+  // The new one says nothing, and every row is still written: candidates is a
+  // history, and a later run is allowed to think again.
+  assert.match(result.text, /pa1 score 8 — Paper 1$/m);
+  assert.equal(store.calls.filter((entry) => entry[0] === "writeCandidates").length, 1);
+});
+
+test("a run with nothing scored before it reads exactly as it always did", async () => {
+  const store = fakeStore({
+    getCandidates: () => Promise.resolve([]),
+    writeCandidates: (projectId, runAt, items) =>
+      Promise.resolve(
+        items.map((item, index) => ({
+          id: `ca${index}`,
+          projectId,
+          paperId: `pa${index}`,
+          score: item.score,
+          relevance: 0,
+          quality: 0,
+          signal: 0,
+          reason: item.reason,
+          label: item.label,
+          runAt,
+        })),
+      ),
+  });
+  const result = await call(
+    "write_candidates",
+    {
+      items: [
+        {
+          source: "arxiv",
+          source_id: "2501.00000",
+          title: "Paper 0",
+          score: 9,
+          relevance: 0.9,
+          quality: 0.8,
+          signal: 0.7,
+          reason: "New.",
+          label: "preprint",
+        },
+      ],
+    },
+    inFlow,
+    deps({ store }),
+  );
+  assert.match(result.text, /Wrote 1 scored paper\(s\) for project p1:/);
+  assert.ok(!result.text.includes("already scored"));
+});
+
 test("a long list is cut, and says so", async () => {
   const claims = Array.from({ length: 200 }, (unused, index) => ({
     id: `c${index}`,

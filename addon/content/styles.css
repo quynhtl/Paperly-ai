@@ -2538,6 +2538,43 @@
   color: var(--pr-text);
 }
 
+/* How far this project has got with the venue in the box, under the chips and
+   the box itself. Same register as pr-coverage: context for a button, not a
+   banner. The words are listed in full rather than counted -- the list is what
+   is being read, and a word you cannot see is a word you will spend again. */
+.paperly-research .pr-sweep-so-far {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--pr-muted);
+  font-size: 11px;
+}
+.paperly-research .pr-sweep-line {
+  font-variant-numeric: tabular-nums;
+}
+.paperly-research .pr-sweep-line strong {
+  color: var(--pr-text);
+  font-weight: 600;
+}
+.paperly-research .pr-sweep-words {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+/* Ground already covered: nothing to press, and nothing to hope for from it.
+   Flat and quiet, the way pr-chip--blocked is, but without the dashes -- a
+   spent word is a fact, not a refusal. */
+.paperly-research .pr-chip--spent {
+  background: transparent;
+  color: var(--pr-muted);
+  cursor: default;
+}
+.paperly-research .pr-sweep-why {
+  max-width: 62ch;
+}
+
 /* A verdict and the way back out of it. The marker says the paper is already
    in the library, so Undo cannot be read as "take it out again". */
 .paperly-research .pr-paper-filed {

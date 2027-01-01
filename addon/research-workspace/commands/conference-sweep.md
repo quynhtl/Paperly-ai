@@ -53,11 +53,19 @@ unspent ones — and tell it to call the tool more than once with different word
 rather than once with none. The program is read once per venue and held, so the
 second call costs nothing.
 
-Tell the scout that this venue has been swept before, when it has. It reads
-`get_candidates` and will not spend a scoring slot on a paper it already
-scored; the exception it must still take is a paper whose label has changed,
+Tell the scout that this venue has been swept before, when it has. It does not
+have to remember not to re-score: `venue_program` leaves out the rows this
+project has already scored and says how many it left out, so the answer the
+scout sees is new papers. A row whose label has changed is never left out,
 because `preprint` becoming `oral@ICML 2026` is the venue's verdict arriving
 and that is the news.
+
+**If the tool answers that every matching row was already scored, those words
+are spent.** That is not an empty venue and not a failure: it is this venue
+answering that Stage 1 picked ground already covered. Go back to
+`get_venue_sweeps`, pick words that are not on its list, and call again. Do not
+widen the words until they match everything, and do not report the venue as
+having nothing on the project's subject.
 
 One answer holds about 20 rows, so **the words decide what the sweep sees**.
 Broad words ("agent", "memory") match hundreds, and the tool then lists titles
@@ -94,7 +102,9 @@ oral, 421 spotlight, 6054 poster" — and they are the venue's, not the scout's.
 Use them, and do not round them into "about nine thousand".
 
 Then `mcp__research_state__record_venue_sweep` with the venue, those counts,
-and **the `match` words this sweep actually used**. The counts overwrite, the
+and **the `match` words this sweep actually used** — every word, the ones that
+matched nothing included. A word that found nothing is still ground covered,
+and the next sweep has to know not to spend it again. The counts overwrite, the
 words add up, and the next sweep of this venue reads them in its Stage 1. Skip
 it and the next sweep starts blind, covering the ground this one already
 covered. If `venue_program` never gave the counts, record the words anyway and
@@ -124,7 +134,7 @@ the three-to-five sentences on what changed; the reading list; anything waiting
 at the gate.
 
 Say plainly how much of the venue this sweep saw: the words it used, how many
-papers it scored against the venue's own total, and that the rest is still
-unswept. A sweep reads a slice, and a report that does not say so reads as if
+papers it scored against the venue's own total, how many rows `venue_program`
+left out as already scored, and that the rest is still unswept. A sweep reads a slice, and a report that does not say so reads as if
 the conference had been covered. If words are left worth trying, name two or
 three of them — the user is the one who decides whether to run it again.

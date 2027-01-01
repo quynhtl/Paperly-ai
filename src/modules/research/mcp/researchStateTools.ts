@@ -762,7 +762,9 @@ export const RESEARCH_STATE_TOOLS: McpTool[] = [
       "Saves one scoring run: for each paper a total score, its relevance, quality and signal parts, the reason in one " +
       "sentence, and a label such as \"preprint\", \"accepted@ICLR 2027\" or \"oral@ICML 2026\". The label is kept on the " +
       "paper too, so a venue's decision survives the run that found it. Papers that are new are recorded as you go. " +
-      "This is what the digest in the studio window draws; write every paper you scored, not only the winners.",
+      "This is what the digest in the studio window draws; write every paper you scored, not only the winners. " +
+      "A row this project scored in an earlier run is written all the same and marked as such in the answer: scoring " +
+      "again is allowed, but it spends a slot out of budget.digestPapers that a paper nobody has seen was waiting for.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1898,10 +1900,30 @@ async function run(
       const inRun = (context.turnId && deps.runOf?.(context.turnId)) || null;
       const runAt = inRun?.runAt ?? Date.now();
       const flow = inRun?.flow ?? "";
+      // Read before writing, so "earlier" means earlier than this call. A row
+      // that was already scored is still written -- candidates is a history,
+      // and a later run is allowed to think again -- but it is never written
+      // silently: `digestPapers` caps what one run may score, so a slot spent
+      // on last week's paper is a paper this week never looks at, and a run
+      // that leaks them has no other way of finding out. venue_program hides
+      // the venue rows this would catch; arXiv and Semantic Scholar have no
+      // such filter, and this is how a leak from those shows up.
+      const before = new Map<string, number>();
+      for (const entry of await store.getCandidates(id)) {
+        before.set(entry.paperId, (before.get(entry.paperId) ?? 0) + 1);
+      }
       const written = await store.writeCandidates(id, runAt, items, flow);
+      const again = written.filter((entry) => before.has(entry.paperId)).length;
       return listResult(
-        `Wrote ${written.length} scored paper(s) for project ${id}:`,
-        written.map((entry, index) => `${entry.paperId} score ${entry.score} — ${cap(items[index]?.paper.title ?? "", 160)}`),
+        `Wrote ${written.length} scored paper(s) for project ${id}` +
+          (again ? `, ${again} of them scored before this run:` : ":"),
+        written.map((entry, index) => {
+          const runs = before.get(entry.paperId) ?? 0;
+          return (
+            `${entry.paperId} score ${entry.score} — ${cap(items[index]?.paper.title ?? "", 160)}` +
+            (runs ? ` [already scored in ${runs} earlier run${runs === 1 ? "" : "s"}]` : "")
+          );
+        }),
         `Wrote nothing: items was empty.`,
       );
     }

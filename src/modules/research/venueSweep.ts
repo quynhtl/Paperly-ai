@@ -13,7 +13,8 @@
 // forgets -- and the store it runs in needs a database that the tests have no
 // way to open.
 
-import type { VenueSweepRecord } from "./types";
+import type { CandidateRecord, PaperRecord, VenueSweepRecord } from "./types";
+import { venueFolderName } from "./venueFolder.ts";
 
 /** What one sweep reports about the venue it just read. */
 export interface VenueSweepInput {
@@ -100,4 +101,79 @@ export function sweptFraction(scored: number, accepted: number): number | null {
     return null;
   }
   return Math.min(1, Math.max(0, scored / accepted));
+}
+
+/* --------------------------------------------------- how far it has got */
+
+/**
+ * What one project has covered of one venue, for the line above the Run
+ * button.
+ *
+ * The numbers existed before this did -- the venue folder in All papers has
+ * shown "of 6644 accepted · 1 sweep" since venue folders arrived -- but they
+ * were in the wrong place. The question "should I run this again, and with
+ * which words?" is asked at the Run button, and the answer was three clicks
+ * away in another tab with the word list hidden in a tooltip.
+ */
+export interface SweepProgress {
+  /** The venue as the program spells it: "EMNLP 2026". */
+  venue: string;
+  /** How many of this venue's papers this project has scored. */
+  scored: number;
+  /** What the venue itself said it accepted. 0 when no sweep ever read it. */
+  accepted: number;
+  /** `scored / accepted`, or null when the venue's own total is not known. */
+  fraction: number | null;
+  /** How many sweeps have run. 0 means this venue has never been swept. */
+  sweeps: number;
+  /** Every `match` word already spent on it, oldest first. */
+  words: string[];
+}
+
+/** What `sweepProgress` needs of a scored row: only enough to place it. */
+export interface SweepEntry {
+  paper: Pick<PaperRecord, "source" | "venue" | "label">;
+  candidate: Pick<CandidateRecord, "label">;
+}
+
+/**
+ * How far this project has got with this venue.
+ *
+ * `venue` is the venue's own label, not what the user typed, so
+ * "emnlp 2026" in the box finds the record written as "EMNLP 2026" -- the
+ * caller resolves the text first and passes the label through.
+ *
+ * Counting is the same rule the venue folder uses (`venueFolderName`): only a
+ * row a conference's own program produced. An arXiv row carries a `venue`
+ * field too, often the conference it is *hoping* for, and counting those would
+ * report a project as further through a conference than it is.
+ */
+export function sweepProgress(
+  venue: string,
+  sweeps: readonly VenueSweepRecord[],
+  entries: readonly SweepEntry[],
+): SweepProgress {
+  const wanted = venueKey(venue);
+  const held = sweeps.find((sweep) => venueKey(sweep.venue) === wanted) ?? null;
+  const scored = entries.filter(
+    (entry) => venueKey(venueFolderName(entry.paper, entry.candidate) ?? "") === wanted,
+  ).length;
+  const accepted = held?.accepted ?? 0;
+  return {
+    venue: held?.venue || venue.trim(),
+    scored,
+    accepted,
+    fraction: sweptFraction(scored, accepted),
+    sweeps: held?.sweeps ?? 0,
+    words: held?.words ?? [],
+  };
+}
+
+/**
+ * Case and spacing are the user's business, as they are for the venue chips:
+ * "emnlp  2026" is EMNLP 2026. The venue's own label is what normally arrives
+ * here, already canonical, but the box is still a box somebody can type in.
+ */
+function venueKey(venue: string): string {
+  return venue.replace(/\s+/g, " ").trim().toLowerCase();
 }

@@ -182,6 +182,72 @@ test("selecting reads title, keywords and abstract, and never cuts the orals off
   assert.equal(selectVenueRows(withAbstracts, { match: ["nothing here"], only: "all", limit: 10 }).matched, 0);
 });
 
+test("rows this project already holds are hidden, and a changed label is not", () => {
+  const program = parseMiniconfProgram(fixture("venue-program.json"), icml);
+  const all = { match: [], only: "all", limit: 10 };
+
+  // Nothing to compare against: the answer is exactly what it always was.
+  assert.equal(selectVenueRows(program, all).hidden, 0);
+  assert.equal(selectVenueRows(program, { ...all, held: new Map() }).hidden, 0);
+  // A label with no `held`, and a `held` with no label, both hide nothing: the
+  // comparison needs both halves and must never half-run.
+  assert.equal(selectVenueRows(program, { ...all, label: "ICML 2026" }).hidden, 0);
+  assert.equal(
+    selectVenueRows(program, { ...all, held: new Map([["icml-2026-66328", "oral@ICML 2026"]]) }).hidden,
+    0,
+  );
+
+  const held = new Map([
+    ["icml-2026-66328", "oral@ICML 2026"],
+    ["icml-2026-66333", "spotlight@ICML 2026"],
+    // The venue promoted this one since the last sweep: stored as a poster,
+    // the program now calls it a spotlight. This is the verdict arriving, and
+    // it is the most valuable thing a second sweep can find.
+    ["icml-2026-66341", "poster@ICML 2026"],
+  ]);
+  const second = selectVenueRows(program, { ...all, held, label: "ICML 2026" });
+  // `matched` stays a fact about the venue, hidden rows included.
+  assert.equal(second.matched, 6);
+  assert.equal(second.hidden, 2);
+  assert.deepEqual(second.rows.map((row) => row.id), [
+    "icml-2026-66351",
+    "icml-2026-66341",
+    "icml-2026-66340",
+    "icml-2026-66342",
+  ]);
+});
+
+test("hiding happens before the limit, so a capped answer is all new rows", () => {
+  const program = parseMiniconfProgram(fixture("venue-program.json"), icml);
+  // Two of the six are already held; a limit of 3 must still return 3 new
+  // rows. Filtering after the cut would have returned one.
+  const held = new Map([
+    ["icml-2026-66328", "oral@ICML 2026"],
+    ["icml-2026-66351", "oral@ICML 2026"],
+  ]);
+  const selection = selectVenueRows(program, { match: [], only: "all", limit: 3, held, label: "ICML 2026" });
+  assert.equal(selection.rows.length, 3);
+  assert.equal(selection.hidden, 2);
+  assert.ok(selection.rows.every((row) => !held.has(row.id)));
+});
+
+test("a venue whose every matching row is held reports nothing left, not nothing found", () => {
+  const program = parseMiniconfProgram(fixture("venue-program.json"), icml);
+  const withAbstracts = { ...program, rows: attachAbstracts(program.rows, fixture("venue-abstracts.json")) };
+  const held = new Map(
+    selectVenueRows(withAbstracts, { match: ["agent"], only: "all", limit: 10 }).rows.map((row) => [
+      row.id,
+      venueLabel(row, icml),
+    ]),
+  );
+  const again = selectVenueRows(withAbstracts, { match: ["agent"], only: "all", limit: 10, held, label: "ICML 2026" });
+  // Three matched and three were hidden: the words are spent, which is a
+  // different answer from "no paper in this venue is about agents".
+  assert.equal(again.matched, 3);
+  assert.equal(again.hidden, 3);
+  assert.equal(again.rows.length, 0);
+});
+
 /* ----------------------------------------------------------------- PMLR */
 
 const uai = resolveVenue("UAI 2026");

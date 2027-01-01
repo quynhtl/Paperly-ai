@@ -655,6 +655,22 @@ export interface VenueQuery {
   /** "all", "oral", or "oral+spotlight": what a sweep will even consider. */
   only: string;
   limit: number;
+  /**
+   * The rows this project already holds from this venue: the `source_id` of
+   * each, against the label stored on the paper.
+   *
+   * A row in here is ground this project has already covered -- a scoring slot
+   * was spent on it, whether or not the noise gate kept the score -- and
+   * `venue_program` has no cursor, so without this the same words hand back
+   * the same slice for ever. Left out entirely when there is no project to ask
+   * about, and then nothing is hidden.
+   */
+  held?: ReadonlyMap<string, string>;
+  /**
+   * The venue's own label, "ICML 2026". Only read when `held` is set, to work
+   * out the label a row would carry now and compare it with the stored one.
+   */
+  label?: string;
 }
 
 /** Strongest first, so a cap never cuts the orals off a venue. */
@@ -666,14 +682,34 @@ function rankOf(decision: string): number {
 
 export interface VenueSelection {
   rows: VenueRow[];
-  /** How many rows matched before the limit cut them. */
+  /**
+   * How many rows matched the words, hidden ones included. Deliberately a fact
+   * about the venue rather than about this answer: "412 of 3066 papers match"
+   * stays true however much of it this project has already read.
+   */
   matched: number;
+  /**
+   * How many of those were left out because this project already holds them
+   * with the label they still carry. 0 when there was nothing to compare
+   * against.
+   */
+  hidden: number;
 }
 
+/**
+ * The rows worth showing, strongest decision first, and how many were held
+ * back.
+ *
+ * Hiding happens **before** the limit, which is the whole point: a sweep that
+ * filtered afterwards would spend a 25-row answer on 12 rows it had already
+ * scored and 13 new ones. The order is filter, hide, sort, cut.
+ */
 export function selectVenueRows(program: VenueProgram, query: VenueQuery): VenueSelection {
   const terms = query.match.map((term) => term.toLowerCase().trim()).filter(Boolean);
   const only = query.only === "oral" ? ["oral"] : query.only === "oral+spotlight" ? ["oral", "spotlight"] : [];
   const scored: { row: VenueRow; hits: number }[] = [];
+  let matched = 0;
+  let hidden = 0;
   for (const row of program.rows) {
     if (only.length && !only.includes(row.decision)) {
       continue;
@@ -683,15 +719,44 @@ export function selectVenueRows(program: VenueProgram, query: VenueQuery): Venue
     if (terms.length && !hits) {
       continue;
     }
+    matched += 1;
+    if (alreadyHeld(row, query)) {
+      hidden += 1;
+      continue;
+    }
     scored.push({ row, hits });
   }
   scored.sort((a, b) => b.hits - a.hits || rankOf(a.row.decision) - rankOf(b.row.decision));
-  return { rows: scored.slice(0, query.limit).map((entry) => entry.row), matched: scored.length };
+  return { rows: scored.slice(0, query.limit).map((entry) => entry.row), matched, hidden };
+}
+
+/**
+ * Has this project already covered this row, with nothing new to say about it?
+ *
+ * Both halves matter. The id is the project's own `source_id` for a venue row,
+ * so a paper the project knows as an arXiv preprint has a different identity
+ * and is never hidden by this -- which is exactly right, because a preprint
+ * turning into `oral@ICML 2026` is the venue's verdict arriving. And the label
+ * has to match what the row carries *now*: a venue that promotes a poster to
+ * an oral between two sweeps has news, and news is never hidden.
+ */
+function alreadyHeld(row: VenueRow, query: VenueQuery): boolean {
+  if (!query.held || !query.label) {
+    return false;
+  }
+  const stored = query.held.get(row.id);
+  return stored !== undefined && stored === labelFrom(row.decision, query.label);
 }
 
 /** "oral@ICML 2026": what a candidate row carries, and what a paper keeps. */
 export function venueLabel(row: VenueRow, source: VenueSource): string {
-  return `${row.decision || "accepted"}@${source.label}`;
+  return labelFrom(row.decision, source.label);
+}
+
+/** The one place the label's shape is written, so the tool that sends it and
+ *  the filter that compares it cannot drift apart. */
+function labelFrom(decision: string, label: string): string {
+  return `${decision || "accepted"}@${label}`;
 }
 
 /** "6797 papers: 169 oral, 742 spotlight, 5886 poster" -- the sweep's headline. */

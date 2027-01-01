@@ -163,6 +163,19 @@ export interface ResearchStrings {
     blocked: string;
     year: string;
   };
+  /** How far this project has got with the venue in the box. */
+  sweepSoFar: {
+    /** "33 of 3066 scored · 1 sweep". */
+    scored(scored: number, accepted: number, sweeps: number): string;
+    /** The same when no sweep ever read the venue's own total. */
+    scoredUnknown(scored: number, sweeps: number): string;
+    /** This project has never swept this venue. */
+    never: string;
+    /** The label above the word chips. */
+    words: string;
+    /** Why the words matter, on the line under them. */
+    wordsWhy: string;
+  };
   /* schedule */
   schedule: {
     heading: string;
@@ -369,6 +382,18 @@ const en: ResearchStrings = {
     blocked: "Cannot sweep",
     year: "Year",
   },
+  sweepSoFar: {
+    scored: (scored: number, accepted: number, sweeps: number) =>
+      `${scored} of ${accepted} accepted papers scored · ${sweeps} ${sweeps === 1 ? "sweep" : "sweeps"}`,
+    scoredUnknown: (scored: number, sweeps: number) =>
+      `${scored} ${scored === 1 ? "paper" : "papers"} scored · ${sweeps} ${sweeps === 1 ? "sweep" : "sweeps"} · ` +
+      "the venue's own total was never read",
+    never: "Never swept in this project. Any words are new ground.",
+    words: "Words already spent",
+    wordsWhy:
+      "A sweep reads a slice: the same words always bring back the same papers, and Paperly now leaves those out. " +
+      "New papers need words that are not here.",
+  },
   schedule: {
     heading: "On a schedule",
     enable: "Run flows while I am away",
@@ -530,6 +555,14 @@ const zh: ResearchStrings = {
     titlesOnly: "仅标题",
     blocked: "无法扫描",
     year: "年份",
+  },
+  sweepSoFar: {
+    scored: (scored: number, accepted: number, sweeps: number) =>
+      `已评 ${scored} 篇，共录用 ${accepted} 篇 · 扫了 ${sweeps} 次`,
+    scoredUnknown: (scored: number, sweeps: number) => `已评 ${scored} 篇 · 扫了 ${sweeps} 次 · 没读到会议自己的总数`,
+    never: "这个项目还没扫过它，任何检索词都是新的。",
+    words: "已用过的检索词",
+    wordsWhy: "一次扫描只看到一部分：同样的词只会带回同样的论文，Paperly 现在会把它们略过。要找到新论文就得换词。",
   },
   schedule: {
     ...en.schedule,
